@@ -41,6 +41,8 @@ env:
   BUILD_USERNAME: furkngld
   BUILD_HOSTNAME: github
   ALLOW_MISSING_DEPENDENCIES: 'true'
+  GOGC: '50'
+  GOMEMLIMIT: '12GiB'
   LANG: C
 
 jobs:
@@ -114,6 +116,11 @@ jobs:
           chmod +x "$HOME/.local/bin/repo"
           sudo mkdir -p "$BUILD_ROOT" "$CCACHE_DIR"
           sudo chown -R "$(id -u):$(id -g)" "$BUILD_ROOT" "$CCACHE_DIR"
+          sudo fallocate -l 8G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          free -h
           df -h
 
       - name: Restore ccache from GitHub Actions cache
