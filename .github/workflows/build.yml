@@ -31,7 +31,7 @@ permissions:
 
 env:
   BUILD_ROOT: /opt/pbrp
-  CCACHE_DIR: /opt/ccache
+  CCACHE_DIR: /opt/pbrp/out/.ccache
   CCACHE_BASEDIR: /opt/pbrp
   CCACHE_MAXSIZE: '6G'
   CCACHE_COMPRESS: '1'
@@ -126,7 +126,7 @@ jobs:
       - name: Restore ccache from GitHub Actions cache
         uses: actions/cache/restore@v4
         with:
-          path: /opt/ccache
+          path: /opt/pbrp/out/.ccache
           key: pbrp-t00f-${{ inputs.manifest_branch || 'android-14.0' }}-ccache-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             pbrp-t00f-${{ inputs.manifest_branch || 'android-14.0' }}-ccache-
@@ -182,7 +182,7 @@ jobs:
         if: always() && steps.build.outputs.has_cache == 'true'
         uses: actions/cache/save@v4
         with:
-          path: /opt/ccache
+          path: /opt/pbrp/out/.ccache
           key: pbrp-t00f-${{ inputs.manifest_branch || 'android-14.0' }}-ccache-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Collect & verify outputs

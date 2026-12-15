@@ -67,11 +67,6 @@ TW_INTERNAL_STORAGE_MOUNT_POINT := "data"
 TW_EXCLUDE_DEFAULT_USB_INIT := true
 TW_NO_SCREEN_TIMEOUT := true
 
-# Keep recovery image within the strict 15.625 MiB OSIP slot limit
-TW_EXTRA_LANGUAGES := false
-TW_EXCLUDE_APEX := true
-TW_EXCLUDE_TWRPAPP := true
-TW_EXCLUDE_PYTHON := true
-TW_EXCLUDE_LPDUMP := true
-TW_INCLUDE_NTFS_3G := false
-PB_DISABLE_DEFAULT_DM_VERITY := true
+# Full PBRP feature set
+TW_EXTRA_LANGUAGES := true
+TW_INCLUDE_NTFS_3G := true
