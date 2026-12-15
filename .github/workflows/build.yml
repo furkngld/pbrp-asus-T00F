@@ -159,7 +159,7 @@ jobs:
           ccache -z || true
           ccache -s || true
 
-          set +u
+          set +u +e
           source build/envsetup.sh
           lunch pb_T00F-eng
           TARGET="${{ inputs.build_target || 'pbrp' }}"
