@@ -148,7 +148,7 @@ jobs:
       - name: Build recovery-optimized XZ kernel on Actions
         run: |
           set -euxo pipefail
-          KCACHE="$CCACHE_DIR/t00f-rec-xz-bzImage-v1"
+          KCACHE="$CCACHE_DIR/t00f-rec-xz-bzImage-v2"
           if [ -f "$KCACHE" ]; then
             echo "Restoring cached recovery XZ bzImage:"
             ls -lh "$KCACHE"
@@ -179,9 +179,16 @@ jobs:
             -d MEDIA_SUPPORT \
             -d NETWORK_FILESYSTEMS -d NFS_FS -d CIFS -d SUNRPC \
             -d IPV6 -d NETFILTER -d BRIDGE -d VLAN_8021Q -d PPP \
-            -d KPROBES -d FTRACE -d FUNCTION_TRACER -d PROFILING -d PERF_EVENTS -d TRACING -d KALLSYMS_ALL
+            -d XFRM -d XFRM_USER -d INET_DIAG -d TCP_CONG_ADVANCED \
+            -d ECRYPT_FS -d QUOTA -d VIRTIO \
+            -d AUDIT -d AUDITSYSCALL -d MAGIC_SYSRQ -d DETECT_HUNG_TASK \
+            -d INPUT_JOYSTICK -d INPUT_TABLET \
+            -d HID_APPLE -d HID_ELECOM -d HID_MICROSOFT -d HID_SONY \
+            -d NET_VENDOR_SILICOM \
+            -d USB_NET_AX8817X -d USB_NET_AX88179_178A -d USB_NET_CDC_NCM -d USB_NET_NET1080 -d USB_NET_CDC_SUBSET -d USB_NET_ZAURUS \
+            -d KPROBES -d FTRACE -d FUNCTION_TRACER -d PROFILING -d PERF_EVENTS -d TRACING -d KALLSYMS -d KALLSYMS_ALL
           make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" CC="${TC}gcc-4.9.x" olddefconfig
-          grep -E "CONFIG_USB_G_ANDROID|CONFIG_KERNEL_XZ|CONFIG_SQUASHFS_XZ|CONFIG_DRM=" "$KOUT/.config"
+          grep -E "CONFIG_USB_G_ANDROID|CONFIG_KERNEL_XZ|CONFIG_SQUASHFS_XZ|CONFIG_DRM=|CONFIG_KALLSYMS" "$KOUT/.config"
           make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" CC="${TC}gcc-4.9.x" -j"$(nproc)" bzImage
           ls -lh "$KOUT/arch/x86/boot/bzImage"
           stat -c "Recovery XZ bzImage: %s bytes" "$KOUT/arch/x86/boot/bzImage"
@@ -198,6 +205,17 @@ jobs:
           mkdir -p "$BUILD_ROOT/device/asus"
           cp -r "${{ github.workspace }}/repo/device/asus/T00F" "$BUILD_ROOT/device/asus/T00F"
           cd "$BUILD_ROOT"
+          # Optimize T00F Atom target ELFs for size (-Oz + drop unused unwind tables) without touching host tools or removing any features
+          python3 -c '
+          p = "build/soong/cc/config/x86_device.go"
+          s = open(p).read()
+          old = "\"-march=atom\","
+          new = "\"-march=atom\", \"-Oz\", \"-fno-unwind-tables\", \"-fno-asynchronous-unwind-tables\","
+          assert old in s, "march=atom not found in x86_device.go"
+          if new not in s:
+              open(p, "w").write(s.replace(old, new, 1))
+          '
+          grep -n "march=atom" build/soong/cc/config/x86_device.go
           export USE_CCACHE=1
           export CCACHE_EXEC="$(which ccache)"
           ccache -M "$CCACHE_MAXSIZE"

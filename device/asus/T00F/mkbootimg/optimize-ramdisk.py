@@ -122,7 +122,11 @@ def strip_elf_bytes(data, strip_tool, is_shared, tmpdir):
     with open(tmpf, "wb") as f:
         f.write(data)
     flags = ["--strip-unneeded"] if is_shared else ["--strip-all"]
-    flags.append("--remove-section=.comment")
+    flags.extend([
+        "--remove-section=.gnu_debugdata",
+        "--remove-section=.comment",
+        "--remove-section=.note.gnu.gold-version",
+    ])
     try:
         subprocess.run(
             [strip_tool] + flags + [tmpf],
@@ -188,8 +192,8 @@ def png_to_level0(data):
         if not idat:
             return data, False
         raw = zlib.decompress(bytes(idat))
-        # Guard tmpfs RAM footprint for single huge images (>4 MiB raw)
-        if len(raw) > 4 * 1024 * 1024:
+        # Guard tmpfs RAM footprint and LZMA2 dictionary size for large images
+        if len(raw) > 512 * 1024:
             return data, False
         c0 = zlib.compress(raw, 0)
         # Verify round-trip
@@ -301,7 +305,7 @@ def xz_compress(data, bcj_x86=False):
     cmd = ["xz", "-T1", "--check=crc32"]
     if bcj_x86:
         cmd.append("--x86")
-    cmd.extend(["--lzma2=preset=9e,dict=32MiB,nice=273,mf=bt4", "-c"])
+    cmd.extend(["--lzma2=preset=9e,dict=48MiB,nice=273,mf=bt4", "-c"])
     return subprocess.check_output(cmd, input=data)
 
 
@@ -336,12 +340,13 @@ def main():
     entries = parse_newc_cpio(raw_cpio)
     print_audit(entries)
 
-    # 1. Strip ELFs losslessly
+    # 1. Strip ELFs losslessly; keep both original and level-0 PNG variants to pick smaller
     strip_tool = find_strip_tool()
     elf_saved = 0
     elf_count = 0
     png_count = 0
     png_raw_delta = 0
+    png_orig_map = {}
     with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(out_path))) as tmpdir:
         for e in entries:
             if not stat.S_ISREG(e["mode"]) or not e["data"]:
@@ -355,6 +360,7 @@ def main():
             elif e["name"].lower().endswith(".png"):
                 new_data, ok = png_to_level0(e["data"])
                 if ok:
+                    png_orig_map[e["name"]] = e["data"]
                     png_count += 1
                     png_raw_delta += len(new_data) - len(e["data"])
                     e["data"] = new_data
@@ -381,39 +387,47 @@ def main():
     # Sort entries by type
     sorted_entries = sorted(entries, key=classify_entry)
 
-    # Build CPIO payloads and compress all 3 strategies in parallel
+    # Build CPIO payloads and compress all strategies in parallel
     cpio_all = build_newc_cpio(sorted_entries, enable_hardlinks=True)
     elf_entries = [
         e
         for e in sorted_entries
         if not stat.S_ISREG(e["mode"]) or e["data"].startswith(b"\x7fELF")
     ]
-    non_elf_entries = [
+    non_elf_l0 = [
         e
         for e in sorted_entries
         if stat.S_ISREG(e["mode"]) and not e["data"].startswith(b"\x7fELF")
     ]
+    non_elf_orig = [
+        (dict(e, data=png_orig_map[e["name"]]) if e["name"] in png_orig_map else e)
+        for e in non_elf_l0
+    ]
     cpio_elf = build_newc_cpio(elf_entries, enable_hardlinks=True)
-    cpio_non_elf = build_newc_cpio(non_elf_entries, enable_hardlinks=True)
+    cpio_non_elf_l0 = build_newc_cpio(non_elf_l0, enable_hardlinks=True)
+    cpio_non_elf_orig = build_newc_cpio(non_elf_orig, enable_hardlinks=True)
 
-    def run_dual():
-        s1 = xz_compress(cpio_elf, bcj_x86=True)
-        pad = b"\x00" * ((4 - (len(s1) & 3)) & 3)
-        s2 = xz_compress(cpio_non_elf, bcj_x86=False)
-        return s1 + pad + s2
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
         f_solid = ex.submit(xz_compress, cpio_all, False)
         f_bcj = ex.submit(xz_compress, cpio_all, True)
-        f_dual = ex.submit(run_dual)
+        f_elf = ex.submit(xz_compress, cpio_elf, True)
+        f_data_l0 = ex.submit(xz_compress, cpio_non_elf_l0, False)
+        f_data_orig = ex.submit(xz_compress, cpio_non_elf_orig, False)
         xz_solid = f_solid.result()
         xz_bcj = f_bcj.result()
-        xz_dual = f_dual.result()
+        s_elf = f_elf.result()
+        s_data_l0 = f_data_l0.result()
+        s_data_orig = f_data_orig.result()
+
+    pad = b"\x00" * ((4 - (len(s_elf) & 3)) & 3)
+    xz_dual_l0 = s_elf + pad + s_data_l0
+    xz_dual_orig = s_elf + pad + s_data_orig
 
     candidates = [
         ("solid-lzma2", xz_solid),
         ("solid-x86-bcj", xz_bcj),
-        ("dual-bcj-elf+lzma2-data", xz_dual),
+        ("dual-bcj+png-level0", xz_dual_l0),
+        ("dual-bcj+png-orig", xz_dual_orig),
     ]
     for label, blob in candidates:
         print(f"  Strategy {label:25s}: {len(blob):10,} bytes (vs orig {orig_size:,}: {len(blob)-orig_size:+,} B)")
