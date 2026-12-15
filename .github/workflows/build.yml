@@ -161,6 +161,8 @@ jobs:
           git clone --depth=1 --filter=blob:none --sparse https://github.com/furkngld/lineage-18.1-asus-T00F.git "$KREPO"
           git -C "$KREPO" sparse-checkout set kernel/asus/T00F
           KSRC="$KREPO/kernel/asus/T00F"
+          # ASUS BSP mmc/core.c references sd_power defined in bcmdhd; define it locally when bcmdhd is disabled
+          sed -i 's/^extern int sd_power;/int sd_power = 1;/' "$KSRC/drivers/mmc/core/core.c"
           TC="$BUILD_ROOT/prebuilts/gcc/linux-x86/x86/x86_64-linux-android-4.9/bin/x86_64-linux-android-"
           mkdir -p "$KOUT"
           make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" CC="${TC}gcc-4.9.x" lineage_T00F_defconfig
