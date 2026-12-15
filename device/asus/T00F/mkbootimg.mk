@@ -33,21 +33,9 @@ $(INSTALLED_RECOVERYIMAGE_TARGET): $(intel_mkbootimg) \
 	@echo "----- Making recovery osimage ------"${CL_RST}
 	@echo "----- checking cmdline ------"${CL_RST}
 	@echo $(BOARD_KERNEL_CMDLINE) > $(PRODUCT_OUT)/cmdline
-	@echo "----- Recompressing recovery ramdisk with xz --check=crc32 -9e ------"
+	@echo "----- Optimizing recovery ramdisk (lossless ELF strip, PNG level-0, dedup, BCJ+LZMA2) ------"
 	@ls -lh $(recovery_kernel) $(recovery_ramdisk)
-	@if gzip -t $(recovery_ramdisk) 2>/dev/null; then \
-		echo "Detected gzip ramdisk -> converting to xz -9e"; \
-		gzip -dc $(recovery_ramdisk) | xz --check=crc32 -9e -T0 > $(PRODUCT_OUT)/ramdisk-recovery-xz.img; \
-	elif xz -t $(recovery_ramdisk) 2>/dev/null; then \
-		echo "Detected xz ramdisk -> recompressing with xz -9e"; \
-		xz -dc $(recovery_ramdisk) | xz --check=crc32 -9e -T0 > $(PRODUCT_OUT)/ramdisk-recovery-xz.img; \
-	elif lz4 -t $(recovery_ramdisk) 2>/dev/null; then \
-		echo "Detected lz4 ramdisk -> converting to xz -9e"; \
-		lz4 -dc $(recovery_ramdisk) | xz --check=crc32 -9e -T0 > $(PRODUCT_OUT)/ramdisk-recovery-xz.img; \
-	else \
-		echo "Unknown ramdisk format, using as-is"; \
-		cp $(recovery_ramdisk) $(PRODUCT_OUT)/ramdisk-recovery-xz.img; \
-	fi
+	python3 device/asus/T00F/mkbootimg/optimize-ramdisk.py $(recovery_ramdisk) $(PRODUCT_OUT)/ramdisk-recovery-xz.img
 	@ls -lh $(PRODUCT_OUT)/ramdisk-recovery-xz.img
 	$(intel_mkbootimg) $(BASE_RECOVERY_IMAGE) $(recovery_kernel) $(PRODUCT_OUT)/ramdisk-recovery-xz.img $(cmdline) $@
 	@echo "Made recovery image: $@"${CL_RST}

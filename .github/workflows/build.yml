@@ -145,6 +145,49 @@ jobs:
           repo sync -c --no-tags --no-clone-bundle -j"$(nproc)"
           df -h
 
+      - name: Build recovery-optimized XZ kernel on Actions
+        run: |
+          set -euxo pipefail
+          KCACHE="$CCACHE_DIR/t00f-rec-xz-bzImage-v1"
+          if [ -f "$KCACHE" ]; then
+            echo "Restoring cached recovery XZ bzImage:"
+            ls -lh "$KCACHE"
+            cp "$KCACHE" "${{ github.workspace }}/repo/device/asus/T00F/prebuilt/kernel"
+            exit 0
+          fi
+          KREPO="/opt/t00f-ksrc"
+          KOUT="/opt/t00f-kout"
+          rm -rf "$KREPO" "$KOUT"
+          git clone --depth=1 --filter=blob:none --sparse https://github.com/furkngld/lineage-18.1-asus-T00F.git "$KREPO"
+          git -C "$KREPO" sparse-checkout set kernel/asus/T00F
+          KSRC="$KREPO/kernel/asus/T00F"
+          TC="$BUILD_ROOT/prebuilts/gcc/linux-x86/x86/x86_64-linux-android-4.9/bin/x86_64-linux-android-"
+          mkdir -p "$KOUT"
+          make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" lineage_T00F_defconfig
+          "$KSRC/scripts/config" --file "$KOUT/.config" \
+            -d KERNEL_GZIP -e KERNEL_XZ \
+            -e CC_OPTIMIZE_FOR_SIZE \
+            -e SQUASHFS_XZ \
+            -e SOUND -e SND -e SND_PCM -e SND_RAWMIDI \
+            -d SND_SOC -d SND_USB -d SND_PCI -d SND_DRIVERS -d SND_ISA -d SND_SPI -d SND_SUPPORT_OLD_API -d SND_VERBOSE_PROCFS \
+            -d USB_ETH -e USB_G_ANDROID \
+            -d VIRTUALIZATION -d KVM \
+            -d WIRELESS -d WLAN -d CFG80211 -d MAC80211 -d BCMDHD \
+            -d BT -d NFC -d RFKILL \
+            -d MEDIA_SUPPORT \
+            -d NETWORK_FILESYSTEMS -d NFS_FS -d CIFS -d SUNRPC \
+            -d IPV6 -d NETFILTER -d BRIDGE -d VLAN_8021Q -d PPP \
+            -d KPROBES -d FTRACE -d FUNCTION_TRACER -d PROFILING -d PERF_EVENTS -d TRACING -d KALLSYMS_ALL
+          make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" olddefconfig
+          grep -E "CONFIG_USB_G_ANDROID|CONFIG_KERNEL_XZ|CONFIG_SQUASHFS_XZ|CONFIG_DRM=" "$KOUT/.config"
+          make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" -j"$(nproc)" bzImage
+          ls -lh "$KOUT/arch/x86/boot/bzImage"
+          stat -c "Recovery XZ bzImage: %s bytes" "$KOUT/arch/x86/boot/bzImage"
+          cp "$KOUT/arch/x86/boot/bzImage" "${{ github.workspace }}/repo/device/asus/T00F/prebuilt/kernel"
+          mkdir -p "$CCACHE_DIR"
+          cp "$KOUT/arch/x86/boot/bzImage" "$KCACHE"
+          rm -rf "$KREPO" "$KOUT"
+
       - name: Copy T00F device tree & build PBRP
         id: build
         run: |
