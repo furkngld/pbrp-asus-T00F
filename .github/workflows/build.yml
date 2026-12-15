@@ -31,6 +31,13 @@ permissions:
 
 env:
   BUILD_ROOT: /opt/pbrp
+  CCACHE_DIR: /opt/ccache
+  CCACHE_BASEDIR: /opt/pbrp
+  CCACHE_MAXSIZE: '6G'
+  CCACHE_COMPRESS: '1'
+  CCACHE_COMPRESSLEVEL: '6'
+  CCACHE_NOHASHDIR: '1'
+  CCACHE_SLOPPINESS: 'time_macros,include_file_mtime,file_macro'
   BUILD_USERNAME: furkngld
   BUILD_HOSTNAME: github
   ALLOW_MISSING_DEPENDENCIES: 'true'
@@ -105,9 +112,18 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/.local/bin/repo"
           chmod +x "$HOME/.local/bin/repo"
-          sudo mkdir -p "$BUILD_ROOT"
-          sudo chown -R "$(id -u):$(id -g)" "$BUILD_ROOT"
+          sudo mkdir -p "$BUILD_ROOT" "$CCACHE_DIR"
+          sudo chown -R "$(id -u):$(id -g)" "$BUILD_ROOT" "$CCACHE_DIR"
           df -h
+
+      - name: Restore ccache from GitHub Actions cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /opt/ccache
+          key: pbrp-t00f-${{ inputs.manifest_branch || 'android-14.0' }}-ccache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            pbrp-t00f-${{ inputs.manifest_branch || 'android-14.0' }}-ccache-
+            pbrp-t00f-
 
       - name: Initialize & sync PBRP manifest
         run: |
@@ -123,18 +139,44 @@ jobs:
           df -h
 
       - name: Copy T00F device tree & build PBRP
+        id: build
         run: |
-          set -euxo pipefail
+          set -uo pipefail
           rm -rf "$BUILD_ROOT/device/asus/T00F"
           mkdir -p "$BUILD_ROOT/device/asus"
           cp -r "${{ github.workspace }}/repo/device/asus/T00F" "$BUILD_ROOT/device/asus/T00F"
           cd "$BUILD_ROOT"
+          export USE_CCACHE=1
+          export CCACHE_EXEC="$(which ccache)"
+          ccache -M "$CCACHE_MAXSIZE"
+          ccache -z || true
+          ccache -s || true
+
           set +u
           source build/envsetup.sh
           lunch pb_T00F-eng
           TARGET="${{ inputs.build_target || 'pbrp' }}"
           mka "$TARGET" -j"$(nproc)"
+          RC=$?
           set -u
+
+          echo "=== ccache stats ==="
+          ccache -s || true
+          CCACHE_MB=$(du -sm "$CCACHE_DIR" | awk '{print $1}')
+          echo "ccache directory size: ${CCACHE_MB} MB"
+          if [ "${CCACHE_MB:-0}" -gt 5 ]; then
+            echo "has_cache=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_cache=false" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$RC"
+
+      - name: Save ccache to GitHub Actions cache
+        if: always() && steps.build.outputs.has_cache == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/ccache
+          key: pbrp-t00f-${{ inputs.manifest_branch || 'android-14.0' }}-ccache-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Collect & verify outputs
         id: collect
