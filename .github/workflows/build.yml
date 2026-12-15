@@ -197,6 +197,13 @@ jobs:
           cp "$KOUT/arch/x86/boot/bzImage" "$KCACHE"
           rm -rf "$KREPO" "$KOUT"
 
+      - name: Subset DroidSansFallback font (lossless UI + filename-safe glyphs)
+        run: |
+          set -euxo pipefail
+          python3 -m pip install --quiet fonttools
+          python3 "${{ github.workspace }}/repo/device/asus/T00F/mkbootimg/subset-fonts.py" \
+            "$BUILD_ROOT/bootable/recovery/gui/theme"
+
       - name: Copy T00F device tree & build PBRP
         id: build
         run: |
