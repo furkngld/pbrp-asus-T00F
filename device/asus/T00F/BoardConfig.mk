@@ -1,0 +1,77 @@
+#
+# Copyright 2026 The Android Open-Source Project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+DEVICE_PATH := device/asus/T00F
+
+# Architecture (Intel Atom Z2560 CloverTrail+ / Saltwell, no SSE4.2)
+TARGET_ARCH := x86
+TARGET_ARCH_VARIANT := atom
+TARGET_CPU_ABI := x86
+TARGET_CPU_ABI_LIST := x86
+TARGET_CPU_ABI_LIST_32_BIT := x86
+TARGET_BOARD_PLATFORM := clovertrail
+TARGET_BOOTLOADER_BOARD_NAME := clovertrail
+TARGET_NEEDS_PLATFORM_TEXT_RELOCATIONS := true
+
+# Keep Scudo (-msse4.2/popcnt) disabled on 32-bit libc
+MALLOC_SVELTE := false
+MALLOC_SVELTE_FOR_LIBC32 := true
+
+# Build system escape hatches for legacy Intel mkbootimg / host tools
+BUILD_BROKEN_DUP_RULES := true
+BUILD_BROKEN_USES_BUILD_HOST_EXECUTABLE := true
+ALLOW_MISSING_DEPENDENCIES := true
+
+# Kernel (prebuilt bzImage)
+TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/kernel
+BOARD_KERNEL_CMDLINE := init=/init pci=noearly loglevel=4 androidboot.bootmedia=sdcard androidboot.hardware=redhookbay watchdog.watchdog_thresh=60 androidboot.spid=xxxx:xxxx:xxxx:xxxx:xxxx:xxxx androidboot.serialno=01234567890123456789 ip=50.0.0.2:50.0.0.1::255.255.255.0::usb0:on vmalloc=172M panic=5
+
+# Custom Intel OSIP boot/recovery packaging
+BOARD_CUSTOM_BOOTIMG := true
+BOARD_CUSTOM_MKBOOTIMG := $(DEVICE_PATH)/mkbootimg/mkbootimg-wrap
+BOARD_CUSTOM_BOOTIMG_MK := $(DEVICE_PATH)/mkbootimg.mk
+DEVICE_BASE_BOOT_IMAGE := $(DEVICE_PATH)/base_images/recovery.img
+DEVICE_BASE_RECOVERY_IMAGE := $(DEVICE_PATH)/base_images/recovery.img
+BOARD_RAMDISK_USE_XZ := true
+
+# Partitions (OSIP recovery slot is strictly 32,000 * 512 bytes = 16,384,000)
+BOARD_BOOTIMAGE_PARTITION_SIZE := 16777216
+BOARD_RECOVERYIMAGE_PARTITION_SIZE := 16384000
+BOARD_FLASH_BLOCK_SIZE := 131072
+TARGET_USERIMAGES_USE_EXT4 := true
+TARGET_USERIMAGES_USE_F2FS := true
+
+# Recovery / TWRP / PBRP configuration
+TARGET_NO_TWO_STEP_RECOVERY := true
+TARGET_RECOVERY_PIXEL_FORMAT := "BGRA_8888"
+BOARD_GLOBAL_CFLAGS += -DNO_SECURE_DISCARD
+TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/recovery.fstab
+TW_THEME := portrait_hdpi
+TW_DEFAULT_BRIGHTNESS := 120
+RECOVERY_SDCARD_ON_DATA := true
+TW_INTERNAL_STORAGE_PATH := "/data/media/0"
+TW_INTERNAL_STORAGE_MOUNT_POINT := "data"
+TW_EXCLUDE_DEFAULT_USB_INIT := true
+TW_NO_SCREEN_TIMEOUT := true
+
+# Keep recovery image within the strict 15.625 MiB OSIP slot limit
+TW_EXTRA_LANGUAGES := false
+TW_EXCLUDE_APEX := true
+TW_EXCLUDE_TWRPAPP := true
+TW_EXCLUDE_PYTHON := true
+TW_EXCLUDE_LPDUMP := true
+TW_INCLUDE_NTFS_3G := false
+PB_DISABLE_DEFAULT_DM_VERITY := true

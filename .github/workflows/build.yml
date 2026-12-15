@@ -1,0 +1,161 @@
+name: Build PitchBlack Recovery (T00F)
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_branch:
+        description: 'PBRP manifest branch'
+        required: true
+        type: choice
+        default: 'android-14.0'
+        options:
+          - android-14.0
+          - android-12.1
+          - android-11.0
+      build_target:
+        description: 'Make target'
+        required: true
+        type: choice
+        default: 'pbrp'
+        options:
+          - pbrp
+          - recoveryimage
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  BUILD_ROOT: /opt/pbrp
+  BUILD_USERNAME: furkngld
+  BUILD_HOSTNAME: github
+  ALLOW_MISSING_DEPENDENCIES: 'true'
+  LANG: C
+
+jobs:
+  build:
+    name: Build PBRP for ASUS T00F
+    runs-on: ubuntu-22.04
+    timeout-minutes: 240
+
+    steps:
+      - name: Checkout device tree
+        uses: actions/checkout@v4
+        with:
+          path: repo
+
+      - name: Free disk space & install build dependencies
+        run: |
+          set -euxo pipefail
+          sudo swapoff -a || true
+          sudo rm -f /mnt/swapfile /swapfile /opt/swapfile || true
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /opt/az \
+            /opt/microsoft \
+            /opt/hostedtoolcache/CodeQL \
+            /opt/hostedtoolcache/go \
+            /opt/hostedtoolcache/node \
+            /opt/hostedtoolcache/PyPy \
+            /opt/hostedtoolcache/Ruby \
+            /opt/hostedtoolcache/Java_* \
+            /opt/hostedtoolcache/boost \
+            /opt/hostedtoolcache/Python \
+            /usr/local/lib/android \
+            /usr/local/lib/node_modules \
+            /usr/local/share/boost \
+            /usr/local/share/chromium \
+            /usr/local/share/powershell \
+            /usr/local/share/phantomjs \
+            /usr/local/share/vcpkg \
+            /usr/local/graalvm \
+            /usr/local/aws-cli \
+            /usr/local/aws-sam-cli \
+            /usr/local/google-cloud-sdk \
+            /usr/lib/google-cloud-sdk \
+            /usr/lib/jvm/temurin-* \
+            /usr/lib/jvm/zulu-* \
+            /usr/share/miniconda \
+            /usr/share/swift \
+            /usr/share/rust \
+            /usr/share/sbt \
+            /usr/share/gradle* \
+            /usr/share/apache-maven* \
+            /usr/share/kotlinc \
+            /usr/local/.ghcup \
+            /usr/local/julia* \
+            /home/runner/.rustup \
+            /home/runner/.cargo || true
+          sudo docker system prune -af --volumes || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio curl flex g++-multilib gcc-multilib \
+            git git-lfs gnupg gperf imagemagick lib32ncurses5-dev \
+            lib32readline-dev lib32z1-dev libelf-dev liblz4-tool libncurses5 \
+            libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils \
+            lzop pngcrush python3 python-is-python3 rsync schedtool \
+            squashfs-tools unzip xsltproc zip zlib1g-dev zstd
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/*
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/.local/bin/repo"
+          chmod +x "$HOME/.local/bin/repo"
+          sudo mkdir -p "$BUILD_ROOT"
+          sudo chown -R "$(id -u):$(id -g)" "$BUILD_ROOT"
+          df -h
+
+      - name: Initialize & sync PBRP manifest
+        run: |
+          set -euxo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          git config --global user.name "furkngld"
+          git config --global user.email "furkngld@users.noreply.github.com"
+          git config --global color.ui false
+          BRANCH="${{ inputs.manifest_branch || 'android-14.0' }}"
+          cd "$BUILD_ROOT"
+          echo "n" | repo init --depth=1 -u https://github.com/PitchBlackRecoveryProject/manifest_pb -b "$BRANCH"
+          repo sync -c --no-tags --no-clone-bundle -j"$(nproc)"
+          df -h
+
+      - name: Copy T00F device tree & build PBRP
+        run: |
+          set -euxo pipefail
+          rm -rf "$BUILD_ROOT/device/asus/T00F"
+          mkdir -p "$BUILD_ROOT/device/asus"
+          cp -r "${{ github.workspace }}/repo/device/asus/T00F" "$BUILD_ROOT/device/asus/T00F"
+          cd "$BUILD_ROOT"
+          set +u
+          source build/envsetup.sh
+          lunch pb_T00F-eng
+          TARGET="${{ inputs.build_target || 'pbrp' }}"
+          mka "$TARGET" -j"$(nproc)"
+          set -u
+
+      - name: Collect & verify outputs
+        id: collect
+        run: |
+          set -euxo pipefail
+          OUT_DIR="$BUILD_ROOT/out/target/product/T00F"
+          mkdir -p "${{ github.workspace }}/artifacts"
+          ls -lh "$OUT_DIR"/*.img "$OUT_DIR"/*.zip 2>/dev/null || true
+          if [ -f "$OUT_DIR/recovery.img" ]; then
+            SIZE=$(stat -c%s "$OUT_DIR/recovery.img")
+            echo "recovery.img size: $SIZE bytes (limit: 16384000 bytes)"
+            cp "$OUT_DIR/recovery.img" "${{ github.workspace }}/artifacts/recovery-pbrp-T00F.img"
+          fi
+          for z in "$OUT_DIR"/PBRP-*.zip "$OUT_DIR"/*.zip; do
+            [ -f "$z" ] && cp "$z" "${{ github.workspace }}/artifacts/"
+          done
+          ls -lh "${{ github.workspace }}/artifacts/"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pbrp-T00F-${{ inputs.manifest_branch || 'android-14.0' }}
+          path: ${{ github.workspace }}/artifacts/*
+          if-no-files-found: error

@@ -1,0 +1,14 @@
+# Android fstab / TWRP fstab for Asus Zenfone 5 (T00F)
+# <mount_point>  <fstype>  <device>                                                   <flags>
+/system          ext4      /dev/block/pci/pci0000:00/0000:00:01.0/by-name/system      flags=display="System";backup=1
+/cache           auto      /dev/block/by-name/cache                                   flags=display="Cache";backup=1;wipeingui
+/data            auto      /dev/block/by-name/data                                    flags=display="Data";encryptable=/factory/userdata_footer
+/config          ext4      /dev/block/by-name/config                                  flags=display="Config"
+/factory         ext4      /dev/block/by-name/factory                                 flags=display="Factory";backup=1
+/misc            emmc      /dev/block/by-name/misc                                    flags=display="Misc"
+/boot            osip      /dev/block/by-name/boot                                    flags=display="Boot";backup=1
+/recovery        osip      /dev/block/by-name/recovery                                flags=display="Recovery";backup=1
+
+# Removable storage
+/external_sd     auto      /dev/block/mmcblk1p1    /dev/block/mmcblk1                 flags=display="MicroSD";storage;wipeingui;removable
+/usb_otg         auto      /dev/block/sda1         /dev/block/sda                     flags=display="USB-OTG";storage;wipeingui;removable
