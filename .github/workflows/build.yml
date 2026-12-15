@@ -163,7 +163,7 @@ jobs:
           KSRC="$KREPO/kernel/asus/T00F"
           TC="$BUILD_ROOT/prebuilts/gcc/linux-x86/x86/x86_64-linux-android-4.9/bin/x86_64-linux-android-"
           mkdir -p "$KOUT"
-          make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" lineage_T00F_defconfig
+          make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" CC="${TC}gcc-4.9.x" lineage_T00F_defconfig
           "$KSRC/scripts/config" --file "$KOUT/.config" \
             -d KERNEL_GZIP -e KERNEL_XZ \
             -e CC_OPTIMIZE_FOR_SIZE \
@@ -178,9 +178,9 @@ jobs:
             -d NETWORK_FILESYSTEMS -d NFS_FS -d CIFS -d SUNRPC \
             -d IPV6 -d NETFILTER -d BRIDGE -d VLAN_8021Q -d PPP \
             -d KPROBES -d FTRACE -d FUNCTION_TRACER -d PROFILING -d PERF_EVENTS -d TRACING -d KALLSYMS_ALL
-          make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" olddefconfig
+          make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" CC="${TC}gcc-4.9.x" olddefconfig
           grep -E "CONFIG_USB_G_ANDROID|CONFIG_KERNEL_XZ|CONFIG_SQUASHFS_XZ|CONFIG_DRM=" "$KOUT/.config"
-          make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" -j"$(nproc)" bzImage
+          make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" CC="${TC}gcc-4.9.x" -j"$(nproc)" bzImage
           ls -lh "$KOUT/arch/x86/boot/bzImage"
           stat -c "Recovery XZ bzImage: %s bytes" "$KOUT/arch/x86/boot/bzImage"
           cp "$KOUT/arch/x86/boot/bzImage" "${{ github.workspace }}/repo/device/asus/T00F/prebuilt/kernel"
