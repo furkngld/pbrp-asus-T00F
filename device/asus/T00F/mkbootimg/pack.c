@@ -78,7 +78,7 @@ int main(int argc, char *argv[])
 	FILE *framdisk;
 	FILE *fcmdline;
 	struct stat st;
-	uint32_t tmp, paddings, totalImageSize;
+	uint32_t tmp, paddings = 0, totalImageSize;
 	char buf[BUFSIZ];
 	size_t size;
 	int i;
