@@ -278,3 +278,21 @@ jobs:
           name: pbrp-T00F-${{ inputs.manifest_branch || 'android-14.0' }}
           path: ${{ github.workspace }}/artifacts/*
           if-no-files-found: error
+
+      - name: Publish to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          TAG="PBRP-T00F-latest"
+          ARTDIR="${{ github.workspace }}/artifacts"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target "$GITHUB_SHA" \
+              --title "PBRP T00F - latest automated build" \
+              --notes "Automated PBRP build for ASUS Zenfone 5 (T00F). Commit: ${GITHUB_SHA}. Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          fi
+          # Replace all assets so the rolling release always mirrors the newest build
+          gh release view "$TAG" --json assets --jq '.assets[].name' | while read -r a; do
+            gh release delete-asset "$TAG" "$a" --yes
+          done
+          gh release upload "$TAG" "$ARTDIR"/*
