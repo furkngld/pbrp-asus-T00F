@@ -148,7 +148,7 @@ jobs:
       - name: Build recovery-optimized XZ kernel on Actions
         run: |
           set -euxo pipefail
-          KCACHE="$CCACHE_DIR/t00f-rec-xz-bzImage-v2"
+          KCACHE="$CCACHE_DIR/t00f-rec-xz-bzImage-v3"
           if [ -f "$KCACHE" ]; then
             echo "Restoring cached recovery XZ bzImage:"
             ls -lh "$KCACHE"
@@ -163,6 +163,8 @@ jobs:
           KSRC="$KREPO/kernel/asus/T00F"
           # ASUS BSP mmc/core.c references sd_power defined in bcmdhd; define it locally when bcmdhd is disabled
           sed -i 's/^extern int sd_power;/int sd_power = 1;/' "$KSRC/drivers/mmc/core/core.c"
+          # Linux 3.10 x86 boot.h only sets 64 KiB BOOT_HEAP_SIZE unless BZIP2 is set; XZ needs >=32 MiB (.bss only, 0 B file overhead)
+          sed -i 's/#ifdef CONFIG_KERNEL_BZIP2/#ifdef CONFIG_KERNEL_XZ\n#define BOOT_HEAP_SIZE             0x4000000\n#elif defined(CONFIG_KERNEL_BZIP2)/' "$KSRC/arch/x86/include/asm/boot.h"
           TC="$BUILD_ROOT/prebuilts/gcc/linux-x86/x86/x86_64-linux-android-4.9/bin/x86_64-linux-android-"
           mkdir -p "$KOUT"
           make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" CC="${TC}gcc-4.9.x" lineage_T00F_defconfig

@@ -305,7 +305,7 @@ def xz_compress(data, bcj_x86=False):
     cmd = ["xz", "-T1", "--check=crc32"]
     if bcj_x86:
         cmd.append("--x86")
-    cmd.extend(["--lzma2=preset=9e,dict=48MiB,nice=273,mf=bt4", "-c"])
+    cmd.extend(["--lzma2=preset=9e,dict=16MiB,nice=273,mf=bt4", "-c"])
     return subprocess.check_output(cmd, input=data)
 
 
