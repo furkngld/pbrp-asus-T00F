@@ -148,7 +148,7 @@ jobs:
       - name: Build recovery-optimized XZ kernel on Actions
         run: |
           set -euxo pipefail
-          KCACHE="$CCACHE_DIR/t00f-rec-gzip-bzImage-v7"
+          KCACHE="$CCACHE_DIR/t00f-rec-gzip-bzImage-v8"
           if [ -f "$KCACHE" ]; then
             echo "Restoring cached recovery GZIP bzImage:"
             ls -lh "$KCACHE"
@@ -164,7 +164,7 @@ jobs:
           # ASUS BSP mmc/core.c references sd_power defined in bcmdhd; define it locally when bcmdhd is disabled
           sed -i 's/^extern int sd_power;/int sd_power = 1;/' "$KSRC/drivers/mmc/core/core.c"
           # Use zopfli for GZIP kernel compression (~5% smaller than gzip -9, 100% standard GZIP stream)
-          sed -i 's|(cat \$(filter-out FORCE,\$\^) \| gzip -n -f -9 > \$@)|(cat \$(filter-out FORCE,\$\^) > \$@.raw \&\& zopfli -c \$@.raw > \$@ \&\& rm -f \$@.raw)|' "$KSRC/scripts/Makefile.lib"
+          sed -i 's|(cat \$(filter-out FORCE,\$\^) > \$@.raw \&\& zopfli -c \$@.raw > \$@ \&\& rm -f \$@.raw)|(cat \$(filter-out FORCE,\$\^) > \$@.raw \&\& zopfli --i30 -c \$@.raw > \$@ \&\& rm -f \$@.raw)|' "$KSRC/scripts/Makefile.lib"
           TC="$BUILD_ROOT/prebuilts/gcc/linux-x86/x86/x86_64-linux-android-4.9/bin/x86_64-linux-android-"
           mkdir -p "$KOUT"
           make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" CC="${TC}gcc-4.9.x" lineage_T00F_defconfig
@@ -176,7 +176,10 @@ jobs:
             -d SND_SOC -d SND_USB -d SND_PCI -d SND_DRIVERS -d SND_ISA -d SND_SPI -d SND_SUPPORT_OLD_API -d SND_VERBOSE_PROCFS \
             -d USB_ETH -e USB_G_ANDROID \
             -d MODULES -d BLK_DEV_RAM -d EXT2_FS -d EXT3_FS \
-            -d CPU_FREQ_GOV_ONDEMAND -d CPU_FREQ_GOV_INTERACTIVE -d CPU_FREQ_GOV_USERSPACE -d CPU_FREQ_GOV_CONSERVATIVE \
+            -d CPU_FREQ \
+            -d MD_LINEAR -d MD_RAID0 -d MD_RAID1 -d MD_RAID10 -d MD_RAID456 \
+            -d HFS_FS -d HFSPLUS_FS -d XFS_FS -d BTRFS_FS -d REISERFS_FS -d JFS_FS \
+            -d CRYPTO_BLOWFISH -d CRYPTO_TWOFISH -d CRYPTO_SERPENT -d CRYPTO_CAMELLIA -d CRYPTO_CAST5 -d CRYPTO_CAST6 \
             -d ETHERNET -d USB_USBNET -d INET -d PACKET -d KSM \
             -d ISO9660_FS -d UDF_FS -d USB_SERIAL -d USB_PRINTER -d HID_PID -d CPU_FREQ_STAT \
             -d VIRTUALIZATION -d KVM \
