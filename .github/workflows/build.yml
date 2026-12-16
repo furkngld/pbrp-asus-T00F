@@ -108,7 +108,7 @@ jobs:
             lib32readline-dev lib32z1-dev libelf-dev liblz4-tool libncurses5 \
             libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils \
             lzop pngcrush python3 python-is-python3 rsync schedtool \
-            squashfs-tools unzip xsltproc zip zlib1g-dev zstd
+            squashfs-tools unzip xsltproc zip zlib1g-dev zopfli zstd
           sudo apt-get clean
           sudo rm -rf /var/lib/apt/lists/*
           mkdir -p "$HOME/.local/bin"
@@ -148,7 +148,7 @@ jobs:
       - name: Build recovery-optimized XZ kernel on Actions
         run: |
           set -euxo pipefail
-          KCACHE="$CCACHE_DIR/t00f-rec-gzip-bzImage-v5"
+          KCACHE="$CCACHE_DIR/t00f-rec-gzip-bzImage-v6"
           if [ -f "$KCACHE" ]; then
             echo "Restoring cached recovery GZIP bzImage:"
             ls -lh "$KCACHE"
@@ -163,6 +163,8 @@ jobs:
           KSRC="$KREPO/kernel/asus/T00F"
           # ASUS BSP mmc/core.c references sd_power defined in bcmdhd; define it locally when bcmdhd is disabled
           sed -i 's/^extern int sd_power;/int sd_power = 1;/' "$KSRC/drivers/mmc/core/core.c"
+          # Use zopfli for GZIP kernel compression (~5% smaller than gzip -9, 100% standard GZIP stream)
+          sed -i 's/gzip -n -f -9/zopfli -c/' "$KSRC/scripts/Makefile.lib"
           TC="$BUILD_ROOT/prebuilts/gcc/linux-x86/x86/x86_64-linux-android-4.9/bin/x86_64-linux-android-"
           mkdir -p "$KOUT"
           make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" CC="${TC}gcc-4.9.x" lineage_T00F_defconfig
@@ -173,6 +175,10 @@ jobs:
             -e SOUND -e SND -e SND_PCM -e SND_RAWMIDI \
             -d SND_SOC -d SND_USB -d SND_PCI -d SND_DRIVERS -d SND_ISA -d SND_SPI -d SND_SUPPORT_OLD_API -d SND_VERBOSE_PROCFS \
             -d USB_ETH -e USB_G_ANDROID \
+            -d MODULES -d BLK_DEV_RAM -d EXT2_FS -d EXT3_FS \
+            -d SUSPEND -d HIBERNATION \
+            -d CPU_FREQ_GOV_ONDEMAND -d CPU_FREQ_GOV_INTERACTIVE -d CPU_FREQ_GOV_USERSPACE -d CPU_FREQ_GOV_CONSERVATIVE \
+            -d ETHERNET -d USB_USBNET \
             -d VIRTUALIZATION -d KVM \
             -d WIRELESS -d WLAN -d CFG80211 -d MAC80211 -d BCMDHD \
             -d BT -d NFC -d RFKILL \
