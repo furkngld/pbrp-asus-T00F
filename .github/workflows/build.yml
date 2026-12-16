@@ -287,13 +287,28 @@ jobs:
           set -euxo pipefail
           TAG="PBRP-T00F-latest"
           ARTDIR="${{ github.workspace }}/artifacts"
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --target "$GITHUB_SHA" \
-              --title "PBRP T00F - latest automated build" \
-              --notes "Automated PBRP build for ASUS Zenfone 5 (T00F). Commit: ${GITHUB_SHA}. Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          SUBJECT="$(gh api "repos/${GH_REPO}/commits/${GITHUB_SHA}" --jq '.commit.message | split("\n")[0]')"
+          BUILD_UTC="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          IMG="$ARTDIR/recovery-pbrp-T00F.img"
+          IMG_SIZE="$(stat -c%s "$IMG")"
+          IMG_SHA="$(sha256sum "$IMG" | awk '{print $1}')"
+          LIMIT=16384000
+          NOTES_FILE="$(mktemp)"
+          {
+            echo "Automated PitchBlack Recovery (PBRP) build for the ASUS Zenfone 5 (T00F)."
+            echo
+            echo "- Commit: ${SHORT_SHA} - ${SUBJECT}"
+            echo "- Build run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} (${BUILD_UTC})"
+            echo "- recovery.img: ${IMG_SIZE} bytes - OSIP slot limit ${LIMIT} bytes, headroom $((LIMIT - IMG_SIZE)) bytes"
+            echo "- sha256(recovery-pbrp-T00F.img): ${IMG_SHA}"
+          } > "$NOTES_FILE"
+          # Recreate the rolling release on every successful build so its tag, date,
+          # notes and assets all point at the newest commit/build.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release delete "$TAG" --cleanup-tag --yes
           fi
-          # Replace all assets so the rolling release always mirrors the newest build
-          gh release view "$TAG" --json assets --jq '.assets[].name' | while read -r a; do
-            gh release delete-asset "$TAG" "$a" --yes
-          done
-          gh release upload "$TAG" "$ARTDIR"/*
+          gh release create "$TAG" "$ARTDIR"/* \
+            --target "$GITHUB_SHA" \
+            --title "PBRP T00F - latest automated build" \
+            --notes-file "$NOTES_FILE"
