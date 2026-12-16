@@ -330,6 +330,30 @@ def print_audit(entries):
         print(f"  {sz/1024:8.1f} KiB  /{name}")
 
 
+KEEP_TERMINFO = {
+    "ansi",
+    "dumb",
+    "linux",
+    "screen",
+    "screen-256color",
+    "vt100",
+    "vt220",
+    "xterm",
+    "xterm-256color",
+}
+
+
+def should_drop_entry(name):
+    norm = name.lstrip("./")
+    if norm in ("ramdisk-files.txt", "ramdisk-files.sha256sum"):
+        return True
+    if norm.startswith("system/etc/terminfo/"):
+        parts = norm.split("/")
+        if len(parts) >= 5 and parts[-1] not in KEEP_TERMINFO:
+            return True
+    return False
+
+
 def main():
     if len(sys.argv) != 3:
         print(f"Usage: {sys.argv[0]} <input_ramdisk> <output_ramdisk_xz>", file=sys.stderr)
@@ -337,7 +361,11 @@ def main():
     in_path, out_path = sys.argv[1], sys.argv[2]
     orig_size = os.path.getsize(in_path)
     raw_cpio = decompress_input(in_path)
-    entries = parse_newc_cpio(raw_cpio)
+    raw_entries = parse_newc_cpio(raw_cpio)
+    entries = [e for e in raw_entries if not should_drop_entry(e["name"])]
+    dropped = len(raw_entries) - len(entries)
+    dropped_bytes = sum(len(e["data"]) for e in raw_entries if should_drop_entry(e["name"]))
+    print(f"=== Pruned {dropped} non-runtime/unused-terminfo entries ({dropped_bytes:,} B uncompressed) ===")
     print_audit(entries)
 
     # 1. Strip ELFs losslessly; keep both original and level-0 PNG variants to pick smaller
