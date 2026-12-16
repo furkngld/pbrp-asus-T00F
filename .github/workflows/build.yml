@@ -148,7 +148,7 @@ jobs:
       - name: Build recovery-optimized XZ kernel on Actions
         run: |
           set -euxo pipefail
-          KCACHE="$CCACHE_DIR/t00f-rec-gzip-bzImage-v6"
+          KCACHE="$CCACHE_DIR/t00f-rec-gzip-bzImage-v7"
           if [ -f "$KCACHE" ]; then
             echo "Restoring cached recovery GZIP bzImage:"
             ls -lh "$KCACHE"
@@ -177,7 +177,8 @@ jobs:
             -d USB_ETH -e USB_G_ANDROID \
             -d MODULES -d BLK_DEV_RAM -d EXT2_FS -d EXT3_FS \
             -d CPU_FREQ_GOV_ONDEMAND -d CPU_FREQ_GOV_INTERACTIVE -d CPU_FREQ_GOV_USERSPACE -d CPU_FREQ_GOV_CONSERVATIVE \
-            -d ETHERNET -d USB_USBNET \
+            -d ETHERNET -d USB_USBNET -d INET -d PACKET -d KSM \
+            -d ISO9660_FS -d UDF_FS -d USB_SERIAL -d USB_PRINTER -d HID_PID -d CPU_FREQ_STAT \
             -d VIRTUALIZATION -d KVM \
             -d WIRELESS -d WLAN -d CFG80211 -d MAC80211 -d BCMDHD \
             -d BT -d NFC -d RFKILL \
