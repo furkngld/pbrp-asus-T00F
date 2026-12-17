@@ -12,9 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         variant:
-          - untrimmed-O2-gzip
-          - safe-trim-O2-xz
-          - safe-trim-O2-gzip
+          - pbrp-O2-xz
+          - pbrp-Os-gzip
 
     steps:
       - name: Install build dependencies
@@ -23,7 +22,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential cpio flex g++-multilib gcc-multilib \
-            git libelf-dev libssl-dev lzop python3 xz-utils zlib1g-dev
+            git libelf-dev libssl-dev lzop python3 xz-utils zlib1g-dev zopfli
 
       - name: Clone T00F kernel source & GCC 4.9 toolchain
         run: |
@@ -40,42 +39,65 @@ jobs:
           TC="/tmp/gcc49/bin/x86_64-linux-android-"
           mkdir -p "$KOUT"
 
-          if [ "${{ matrix.variant }}" != "untrimmed-O2-gzip" ]; then
-            sed -i 's/^extern int sd_power;/int sd_power = 1;/' "$KSRC/drivers/mmc/core/core.c"
+          # ASUS BSP mmc/core.c references sd_power defined in bcmdhd
+          sed -i 's/^extern int sd_power;/int sd_power = 1;/' "$KSRC/drivers/mmc/core/core.c"
+
+          if [ "${{ matrix.variant }}" = "pbrp-Os-gzip" ]; then
+            python3 -c '
+p = "'"$KSRC"'/scripts/Makefile.lib"
+s = open(p).read()
+old = "(cat $(filter-out FORCE,$^) | gzip -n -f -9 > $@)"
+new = "(cat $(filter-out FORCE,$^) > $@.raw && zopfli --i30 -c $@.raw > $@ && rm -f $@.raw)"
+assert old in s, "cmd_gzip not found"
+open(p, "w").write(s.replace(old, new, 1))
+'
           fi
 
           make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" CC="${TC}gcc-4.9.x" lineage_T00F_defconfig
 
-          if [ "${{ matrix.variant }}" = "safe-trim-O2-xz" ] || [ "${{ matrix.variant }}" = "safe-trim-O2-gzip" ]; then
-            "$KSRC/scripts/config" --file "$KOUT/.config" \
-              -d CC_OPTIMIZE_FOR_SIZE \
-              -e SQUASHFS_XZ \
-              -e USB_G_ANDROID \
-              -d VIRTUALIZATION -d KVM \
-              -d WIRELESS -d WLAN -d CFG80211 -d MAC80211 -d BCMDHD \
-              -d BT -d NFC -d RFKILL \
-              -d MEDIA_SUPPORT \
-              -d NETWORK_FILESYSTEMS -d NFS_FS -d CIFS -d SUNRPC \
-              -d IPV6 -d NETFILTER -d BRIDGE -d VLAN_8021Q -d PPP \
-              -d ETHERNET -d USB_USBNET \
-              -d USB_NET_AX8817X -d USB_NET_AX88179_178A -d USB_NET_CDC_NCM -d USB_NET_NET1080 -d USB_NET_CDC_SUBSET -d USB_NET_ZAURUS \
-              -d NET_VENDOR_SILICOM \
-              -d HFS_FS -d HFSPLUS_FS -d XFS_FS -d BTRFS_FS -d REISERFS_FS -d JFS_FS -d ISO9660_FS -d UDF_FS -d ECRYPT_FS -d QUOTA \
-              -d MD_LINEAR -d MD_RAID0 -d MD_RAID1 -d MD_RAID10 -d MD_RAID456 \
-              -d CRYPTO_BLOWFISH -d CRYPTO_TWOFISH -d CRYPTO_SERPENT -d CRYPTO_CAMELLIA -d CRYPTO_CAST5 -d CRYPTO_CAST6 \
-              -d USB_SERIAL -d USB_PRINTER -d HID_PID \
-              -d INPUT_JOYSTICK -d INPUT_TABLET \
-              -d HID_APPLE -d HID_ELECOM -d HID_MICROSOFT -d HID_SONY \
-              -d AUDIT -d AUDITSYSCALL -d KPROBES -d FTRACE -d FUNCTION_TRACER -d PROFILING -d PERF_EVENTS -d TRACING -d KALLSYMS_ALL
-            if [ "${{ matrix.variant }}" = "safe-trim-O2-xz" ]; then
-              "$KSRC/scripts/config" --file "$KOUT/.config" -e KERNEL_XZ -d KERNEL_GZIP
-            else
-              "$KSRC/scripts/config" --file "$KOUT/.config" -e KERNEL_GZIP -d KERNEL_XZ
-            fi
-            make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" CC="${TC}gcc-4.9.x" olddefconfig
+          # CRITICAL: Keep AUDIT + INET + SECURITY_SELINUX intact (Android init reboots to bootloader without SELinux!)
+          "$KSRC/scripts/config" --file "$KOUT/.config" \
+            -e AUDIT -e INET -e SECURITY_SELINUX -e DEFAULT_SECURITY_SELINUX \
+            -e RD_XZ -e SQUASHFS_XZ -e USB_G_ANDROID \
+            -e SOUND -e SND -e SND_PCM -e SND_RAWMIDI \
+            -d SND_SOC -d SND_USB -d SND_PCI -d SND_DRIVERS -d SND_ISA -d SND_SPI -d SND_SUPPORT_OLD_API -d SND_VERBOSE_PROCFS \
+            -d MODULES -d EXT2_FS -d EXT3_FS \
+            -d VIRTUALIZATION -d KVM \
+            -d WIRELESS -d WLAN -d CFG80211 -d MAC80211 -d BCMDHD \
+            -d BT -d NFC -d RFKILL \
+            -d MEDIA_SUPPORT \
+            -d NETWORK_FILESYSTEMS -d NFS_FS -d CIFS -d SUNRPC \
+            -d IPV6 -d NETFILTER -d BRIDGE -d VLAN_8021Q -d PPP \
+            -d XFRM -d XFRM_USER -d INET_DIAG -d TCP_CONG_ADVANCED \
+            -d ETHERNET -d USB_USBNET \
+            -d USB_NET_AX8817X -d USB_NET_AX88179_178A -d USB_NET_CDC_NCM -d USB_NET_NET1080 -d USB_NET_CDC_SUBSET -d USB_NET_ZAURUS \
+            -d NET_VENDOR_SILICOM \
+            -d HFS_FS -d HFSPLUS_FS -d XFS_FS -d BTRFS_FS -d REISERFS_FS -d JFS_FS -d ISO9660_FS -d UDF_FS -d ECRYPT_FS -d QUOTA \
+            -d MD_LINEAR -d MD_RAID0 -d MD_RAID1 -d MD_RAID10 -d MD_RAID456 \
+            -d CRYPTO_BLOWFISH -d CRYPTO_TWOFISH -d CRYPTO_SERPENT -d CRYPTO_CAMELLIA -d CRYPTO_CAST5 -d CRYPTO_CAST6 \
+            -d USB_SERIAL -d USB_PRINTER -d HID_PID \
+            -d INPUT_JOYSTICK -d INPUT_TABLET \
+            -d HID_APPLE -d HID_ELECOM -d HID_MICROSOFT -d HID_SONY \
+            -d HSI -d HSI_ARASAN -d HSI_DLP -d GPS \
+            -d KPROBES -d FTRACE -d FUNCTION_TRACER -d PROFILING -d PERF_EVENTS -d TRACING -d KALLSYMS -d KALLSYMS_ALL
+
+          if [ "${{ matrix.variant }}" = "pbrp-O2-xz" ]; then
+            "$KSRC/scripts/config" --file "$KOUT/.config" -d CC_OPTIMIZE_FOR_SIZE -e KERNEL_XZ -d KERNEL_GZIP
+          else
+            "$KSRC/scripts/config" --file "$KOUT/.config" -e CC_OPTIMIZE_FOR_SIZE -e KERNEL_GZIP -d KERNEL_XZ
           fi
 
-          grep -E "CONFIG_(KERNEL_GZIP|KERNEL_XZ|CC_OPTIMIZE_FOR_SIZE|DEBUG_FS|CPU_FREQ|VT|INET|SND_SOC|BLK_DEV_RAM|MODULES|USB_G_ANDROID|DRM)=" "$KOUT/.config" || true
+          make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" CC="${TC}gcc-4.9.x" olddefconfig
+
+          # Hard-assert critical recovery configs
+          grep -q '^CONFIG_SECURITY_SELINUX=y$' "$KOUT/.config"
+          grep -q '^CONFIG_AUDIT=y$' "$KOUT/.config"
+          grep -q '^CONFIG_INET=y$' "$KOUT/.config"
+          grep -q '^CONFIG_USB_G_ANDROID=y$' "$KOUT/.config"
+          grep -q '^CONFIG_RD_XZ=y$' "$KOUT/.config"
+          grep -q '^CONFIG_SQUASHFS_XZ=y$' "$KOUT/.config"
+          grep -q '^CONFIG_DRM=y$' "$KOUT/.config"
+
           make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" CC="${TC}gcc-4.9.x" -j"$(nproc)" bzImage
           stat -c "${{ matrix.variant }} bzImage: %s bytes" "$KOUT/arch/x86/boot/bzImage"
           mkdir -p /tmp/out
