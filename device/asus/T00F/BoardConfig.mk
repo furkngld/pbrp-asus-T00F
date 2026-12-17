@@ -60,6 +60,10 @@ TARGET_COPY_OUT_VENDOR := vendor
 # Recovery / TWRP / PBRP configuration
 TARGET_NO_TWO_STEP_RECOVERY := true
 TARGET_RECOVERY_PIXEL_FORMAT := "BGRA_8888"
+# T00F psbfb has no fb_pan_display and FBIOPUT_VSCREENINFO triggers slow full DSI modeset;
+# force single-buffer memcpy directly to fb0 for instant 60 FPS UI and no lost odd frames.
+RECOVERY_GRAPHICS_FORCE_SINGLE_BUFFER := true
+TW_FRAMERATE := 60
 BOARD_GLOBAL_CFLAGS += -DNO_SECURE_DISCARD
 TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/recovery.fstab
 TW_THEME := portrait_hdpi

@@ -285,7 +285,15 @@ jobs:
           )
           assert s2 != s, "Failed to strip -msse4.2 from external/scudo/Android.bp x86 block"
           open(p, "w").write(s2)
-          print("Applied Atom Z2560 (no SSE4.1/4.2) patches cleanly.")
+
+          # 5) bootable/recovery/minuitwrp/events.cpp: TW_INPUT_BLACKLIST is already quoted by vendor_pb Soong cflags
+          p = "bootable/recovery/minuitwrp/events.cpp"
+          s = open(p).read()
+          old_bl = "strdup(EXPAND(TW_INPUT_BLACKLIST))"
+          new_bl = "strdup(TW_INPUT_BLACKLIST)"
+          if old_bl in s:
+              open(p, "w").write(s.replace(old_bl, new_bl, 1))
+          print("Applied Atom Z2560 (no SSE4.1/4.2) + minuitwrp blacklist patches cleanly.")
           PY
           grep -n "march=atom" build/soong/cc/config/x86_device.go
           export USE_CCACHE=1
