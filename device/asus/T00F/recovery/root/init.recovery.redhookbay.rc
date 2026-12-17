@@ -11,6 +11,9 @@ on init
     mkdir /factory 0775 system system
     mount ext4 /dev/block/by-name/factory /factory nosuid nodev noatime barrier=1,data=ordered
 
+    # Keep Intel SCU hardware watchdog alive in recovery (prevents 60s reboot)
+    start watchdogd
+
 on boot
     trigger firmware_mounts_complete
 
@@ -30,3 +33,7 @@ on property:sys.usb.config=mtp,adb && property:sys.usb.configfs=0
 # Reset the watchdog counter once recovery is running
 on property:init.svc.recovery=running
     write /sys/devices/virtual/misc/watchdog/counter "0"
+
+service watchdogd /system/bin/watchdogd 10 20
+    class core
+    seclabel u:r:recovery:s0
