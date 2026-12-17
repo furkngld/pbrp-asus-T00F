@@ -293,7 +293,107 @@ jobs:
           new_bl = "strdup(TW_INPUT_BLACKLIST)"
           if old_bl in s:
               open(p, "w").write(s.replace(old_bl, new_bl, 1))
-          print("Applied Atom Z2560 (no SSE4.1/4.2) + minuitwrp blacklist patches cleanly.")
+
+          # 6) bootable/recovery/gui/gui.cpp: fix 2-FPS scroll/swipe stall (loopTimer jumped to 500ms while touch events arrived)
+          p = "bootable/recovery/gui/gui.cpp"
+          s = open(p).read()
+          old_lt = "long timeout = got_event ? 500000000 : (1.0 / TW_FRAMERATE * 1000000000);"
+          new_lt = "long timeout = (long)(1000000000LL / TW_FRAMERATE);"
+          assert old_lt in s, "loopTimer timeout line not found in gui/gui.cpp"
+          open(p, "w").write(s.replace(old_lt, new_lt, 1))
+
+          # 7) bootable/recovery/minuitwrp/graphics_fbdev.cpp: single-pass SSSE3 pshufb BGRA copy (cuts VRAM/RAM bandwidth in half)
+          import textwrap
+          p = "bootable/recovery/minuitwrp/graphics_fbdev.cpp"
+          s = open(p).read()
+          old_inc = '#include <pixelflinger/pixelflinger.h>'
+          new_inc = '#include <pixelflinger/pixelflinger.h>\n#if defined(__SSSE3__)\n#include <tmmintrin.h>\n#endif'
+          assert old_inc in s, "pixelflinger include not found in graphics_fbdev.cpp"
+          if "tmmintrin.h" not in s:
+              s = s.replace(old_inc, new_inc, 1)
+          old_flip = textwrap.dedent("""\
+              static GRSurface* fbdev_flip(minui_backend* backend __unused) {
+              #if defined(RECOVERY_BGRA)
+                  // In case of BGRA, do some byte swapping
+                  unsigned char* ucfb_vaddr = (unsigned char*)gr_draw->data;
+                  for (int idx = 0 ; idx < (gr_draw->height * gr_draw->row_bytes);
+                          idx += 4) {
+                      unsigned char tmp = ucfb_vaddr[idx];
+                      ucfb_vaddr[idx    ] = ucfb_vaddr[idx + 2];
+                      ucfb_vaddr[idx + 2] = tmp;
+                  }
+              #endif
+                  if (double_buffered) {
+                      // Copy from the in-memory surface to the framebuffer.
+                      memcpy(gr_framebuffer[1-displayed_buffer].data, gr_draw->data,
+                             gr_draw->height * gr_draw->row_bytes);
+                      set_displayed_framebuffer(1-displayed_buffer);
+                  } else {
+                      // Copy from the in-memory surface to the framebuffer.
+                      memcpy(gr_framebuffer[0].data, gr_draw->data,
+                             gr_draw->height * gr_draw->row_bytes);
+                  }
+                  return gr_draw;
+              }""")
+          new_flip = textwrap.dedent("""\
+              static GRSurface* fbdev_flip(minui_backend* backend __unused) {
+                  uint8_t* dst = double_buffered ? gr_framebuffer[1-displayed_buffer].data : gr_framebuffer[0].data;
+                  const uint8_t* src = gr_draw->data;
+                  size_t bytes = (size_t)gr_draw->height * (size_t)gr_draw->row_bytes;
+              #if defined(RECOVERY_BGRA) && defined(__SSSE3__)
+                  const __m128i mask = _mm_setr_epi8(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15);
+                  size_t i = 0;
+                  for (; i + 16 <= bytes; i += 16) {
+                      __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i));
+                      v = _mm_shuffle_epi8(v, mask);
+                      _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + i), v);
+                  }
+                  for (; i + 4 <= bytes; i += 4) {
+                      dst[i] = src[i + 2];
+                      dst[i + 1] = src[i + 1];
+                      dst[i + 2] = src[i];
+                      dst[i + 3] = src[i + 3];
+                  }
+              #elif defined(RECOVERY_BGRA)
+                  for (size_t i = 0; i + 4 <= bytes; i += 4) {
+                      dst[i] = src[i + 2];
+                      dst[i + 1] = src[i + 1];
+                      dst[i + 2] = src[i];
+                      dst[i + 3] = src[i + 3];
+                  }
+              #else
+                  memcpy(dst, src, bytes);
+              #endif
+                  if (double_buffered) {
+                      set_displayed_framebuffer(1-displayed_buffer);
+                  }
+                  return gr_draw;
+              }""")
+          assert old_flip in s, "fbdev_flip block not found in graphics_fbdev.cpp"
+          open(p, "w").write(s.replace(old_flip, new_flip, 1))
+
+          # 8) Compile UI graphics hot-path (libminuitwrp + libpixelflinger) with -O2 instead of global -Oz
+          for bp, marker in (
+              ("bootable/recovery/minuitwrp/Android.bp", '"-DTWRES=\\"/twres/\\""'),
+              ("bootable/recovery/libpixelflinger/Android.bp", '"-fstrict-aliasing",'),
+          ):
+              s = open(bp).read()
+              assert marker in s, f"{marker} not found in {bp}"
+              if '"-O2"' not in s:
+                  open(bp, "w").write(s.replace(marker, marker + ',\n        "-O2"' if not marker.endswith(",") else marker + '\n        "-O2",', 1))
+
+          # 9) Fit 720x1280 UI & swipe slider text cleanly (prevent font overflow/overlap on T00F)
+          p = "bootable/recovery/gui/resources.cpp"
+          s = open(p).read()
+          assert "int dpi = 300;" in s, "int dpi = 300; not found in gui/resources.cpp"
+          open(p, "w").write(s.replace("int dpi = 300;", "int dpi = 245;", 1))
+          p = "bootable/recovery/gui/theme/portrait_hdpi/ui.xml"
+          s = open(p).read()
+          old_sl = '<font name="font_slider" filename="pb.ttf" size="40"/>'
+          new_sl = '<font name="font_slider" filename="pb.ttf" size="32"/>'
+          assert old_sl in s, "font_slider not found in portrait_hdpi/ui.xml"
+          open(p, "w").write(s.replace(old_sl, new_sl, 1))
+          print("Applied Atom Z2560 + 60FPS SSSE3 UI + 720p font scaling patches cleanly.")
           PY
           grep -n "march=atom" build/soong/cc/config/x86_device.go
           export USE_CCACHE=1
