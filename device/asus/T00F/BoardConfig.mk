@@ -72,9 +72,9 @@ TW_INTERNAL_STORAGE_MOUNT_POINT := "data"
 TW_EXCLUDE_DEFAULT_USB_INIT := true
 TW_NO_SCREEN_TIMEOUT := true
 
-# Synaptics DSX (T00F) touchscreen stability & sensor blacklist
+# Synaptics DSX (T00F) touchscreen stability & sensor blacklist (JSON-escaped \\n -> C \n)
 TW_IGNORE_MAJOR_AXIS_0 := true
-TW_INPUT_BLACKLIST := "hbtp_vm\x0akxtj9_accel\x0alightsensor-level\x0aproximity\x0acompass\x0ahall_input"
+TW_INPUT_BLACKLIST := "hbtp_vm\\nkxtj9_accel\\nlightsensor-level\\nproximity\\ncompass\\nhall_input"
 TW_DELAY_TOUCH_INIT_MS := 500
 
 # Full PBRP feature set
