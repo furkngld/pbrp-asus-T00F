@@ -26,8 +26,9 @@ TARGET_BOARD_PLATFORM := clovertrail
 TARGET_BOOTLOADER_BOARD_NAME := clovertrail
 TARGET_NEEDS_PLATFORM_TEXT_RELOCATIONS := true
 
-# Keep Scudo (-msse4.2/popcnt) disabled on 32-bit libc
-MALLOC_SVELTE := false
+# Keep Scudo (-msse4.2/popcnt) disabled on 32-bit x86 Atom (no SSE4.1/SSE4.2)
+# In Android 14 bionic/libc, MALLOC_SVELTE := true is required to select libjemalloc5.
+MALLOC_SVELTE := true
 MALLOC_SVELTE_FOR_LIBC32 := true
 
 # Build system escape hatches for legacy Intel mkbootimg / host tools

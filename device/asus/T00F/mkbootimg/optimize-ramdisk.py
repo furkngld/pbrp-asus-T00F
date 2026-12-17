@@ -301,11 +301,11 @@ def classify_entry(e):
     return (5, ext, name)
 
 
-def xz_compress(data, bcj_x86=False):
+def xz_compress(data, bcj_x86=False, dict_mib=16):
     cmd = ["xz", "-T1", "--check=crc32"]
     if bcj_x86:
         cmd.append("--x86")
-    cmd.extend(["--lzma2=preset=9e,dict=32MiB,nice=273,mf=bt4", "-c"])
+    cmd.extend([f"--lzma2=preset=9e,dict={dict_mib}MiB,nice=273,mf=bt4", "-c"])
     return subprocess.check_output(cmd, input=data)
 
 
@@ -415,48 +415,22 @@ def main():
     # Sort entries by type
     sorted_entries = sorted(entries, key=classify_entry)
 
-    # Build CPIO payloads and compress all strategies in parallel
+    # Build single-stream CPIO payload (always single XZ stream for maximum 3.10 initramfs reliability)
     cpio_all = build_newc_cpio(sorted_entries, enable_hardlinks=True)
-    elf_entries = [
-        e
-        for e in sorted_entries
-        if not stat.S_ISREG(e["mode"]) or e["data"].startswith(b"\x7fELF")
-    ]
-    non_elf_l0 = [
-        e
-        for e in sorted_entries
-        if stat.S_ISREG(e["mode"]) and not e["data"].startswith(b"\x7fELF")
-    ]
-    non_elf_orig = [
-        (dict(e, data=png_orig_map[e["name"]]) if e["name"] in png_orig_map else e)
-        for e in non_elf_l0
-    ]
-    cpio_elf = build_newc_cpio(elf_entries, enable_hardlinks=True)
-    cpio_non_elf_l0 = build_newc_cpio(non_elf_l0, enable_hardlinks=True)
-    cpio_non_elf_orig = build_newc_cpio(non_elf_orig, enable_hardlinks=True)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-        f_solid = ex.submit(xz_compress, cpio_all, False)
-        f_bcj = ex.submit(xz_compress, cpio_all, True)
-        f_elf = ex.submit(xz_compress, cpio_elf, True)
-        f_data_l0 = ex.submit(xz_compress, cpio_non_elf_l0, False)
-        f_data_orig = ex.submit(xz_compress, cpio_non_elf_orig, False)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+        f_solid = ex.submit(xz_compress, cpio_all, False, 16)
+        f_bcj = ex.submit(xz_compress, cpio_all, True, 16)
         xz_solid = f_solid.result()
         xz_bcj = f_bcj.result()
-        s_elf = f_elf.result()
-        s_data_l0 = f_data_l0.result()
-        s_data_orig = f_data_orig.result()
-
-    pad = b"\x00" * ((4 - (len(s_elf) & 3)) & 3)
-    xz_dual_l0 = s_elf + pad + s_data_l0
-    xz_dual_orig = s_elf + pad + s_data_orig
 
     candidates = [
-        ("solid-lzma2", xz_solid),
-        ("solid-x86-bcj", xz_bcj),
-        ("dual-bcj+png-level0", xz_dual_l0),
-        ("dual-bcj+png-orig", xz_dual_orig),
+        ("solid-lzma2-16M", xz_solid),
+        ("solid-x86-bcj-16M", xz_bcj),
     ]
+    if min(len(b) for _, b in candidates) > 12_950_000:
+        candidates.append(("solid-x86-bcj-32M", xz_compress(cpio_all, True, 32)))
+
     for label, blob in candidates:
         print(f"  Strategy {label:25s}: {len(blob):10,} bytes (vs orig {orig_size:,}: {len(blob)-orig_size:+,} B)")
 
