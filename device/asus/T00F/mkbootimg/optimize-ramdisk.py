@@ -354,18 +354,76 @@ def should_drop_entry(name):
     return False
 
 
-def get_elf_needed(data, tmpdir):
-    tmp_p = os.path.join(tmpdir, "needed_check.elf")
-    with open(tmp_p, "wb") as f:
-        f.write(data)
-    res = subprocess.run(["readelf", "-d", tmp_p], capture_output=True, text=True)
-    if res.returncode != 0:
+def get_elf_needed(data, tmpdir=None):
+    """Pure-Python ELF32/ELF64 DT_NEEDED parser (immune to Soong PATH sandbox)."""
+    if len(data) < 64 or data[:4] != b"\x7fELF":
         return []
-    needed = []
-    for line in res.stdout.splitlines():
-        if "(NEEDED)" in line and "[" in line and "]" in line:
-            needed.append(line.split("[", 1)[1].split("]", 1)[0])
-    return needed
+    ei_class = data[4]  # 1=32-bit, 2=64-bit
+    ei_data = data[5]   # 1=LE, 2=BE
+    end = "<" if ei_data == 1 else ">"
+    if ei_class == 1:
+        e_phoff, _ = struct.unpack_from(end + "II", data, 28)
+        e_phentsize, e_phnum = struct.unpack_from(end + "HH", data, 42)
+        ph_fmt = end + "IIIIIIII"
+        dyn_fmt, dyn_sz = end + "iI", 8
+    elif ei_class == 2:
+        e_phoff, _ = struct.unpack_from(end + "QQ", data, 32)
+        e_phentsize, e_phnum = struct.unpack_from(end + "HH", data, 54)
+        ph_fmt = end + "IIQQQQQQ"
+        dyn_fmt, dyn_sz = end + "qQ", 16
+    else:
+        return []
+
+    loads = []
+    dyn_off = dyn_sz_bytes = 0
+    for i in range(e_phnum):
+        off = e_phoff + i * e_phentsize
+        if off + struct.calcsize(ph_fmt) > len(data):
+            break
+        fields = struct.unpack_from(ph_fmt, data, off)
+        if ei_class == 1:
+            p_type, p_offset, p_vaddr, _, p_filesz, _, _, _ = fields
+        else:
+            p_type, _, p_offset, p_vaddr, _, p_filesz, _, _ = fields
+        if p_type == 1:  # PT_LOAD
+            loads.append((p_vaddr, p_offset, p_filesz))
+        elif p_type == 2:  # PT_DYNAMIC
+            dyn_off, dyn_sz_bytes = p_offset, p_filesz
+
+    if not dyn_off or not dyn_sz_bytes:
+        return []
+
+    def vaddr_to_off(va):
+        for pv, po, pf in loads:
+            if pv <= va < pv + pf:
+                return po + (va - pv)
+        return None
+
+    needed_offsets = []
+    strtab_va = None
+    for off in range(dyn_off, min(dyn_off + dyn_sz_bytes, len(data) - dyn_sz + 1), dyn_sz):
+        d_tag, d_val = struct.unpack_from(dyn_fmt, data, off)
+        if d_tag == 0:
+            break
+        elif d_tag == 1:  # DT_NEEDED
+            needed_offsets.append(d_val)
+        elif d_tag == 5:  # DT_STRTAB
+            strtab_va = d_val
+
+    if strtab_va is None:
+        return []
+    strtab_off = vaddr_to_off(strtab_va)
+    if strtab_off is None:
+        return []
+    res = []
+    for noff in needed_offsets:
+        s = strtab_off + noff
+        if s >= len(data):
+            continue
+        e = data.find(b"\x00", s)
+        if e != -1:
+            res.append(data[s:e].decode("utf-8", "replace"))
+    return res
 
 
 def inject_missing_needed_libs(entries, syslib_dir, tmpdir):
