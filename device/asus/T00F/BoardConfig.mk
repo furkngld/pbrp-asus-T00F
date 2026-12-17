@@ -26,9 +26,9 @@ TARGET_BOARD_PLATFORM := clovertrail
 TARGET_BOOTLOADER_BOARD_NAME := clovertrail
 TARGET_NEEDS_PLATFORM_TEXT_RELOCATIONS := true
 
-# Keep Scudo (-msse4.2/popcnt) disabled on 32-bit x86 Atom (no SSE4.1/SSE4.2)
-# In Android 14 bionic/libc, MALLOC_SVELTE := true is required to select libjemalloc5.
-MALLOC_SVELTE := true
+# PBRP android-14.0 minimal manifest uses Scudo (external/jemalloc_new is omitted);
+# SSE4.2 is stripped from external/scudo/Android.bp in build.yml for Atom Z2560 (max SSSE3).
+MALLOC_SVELTE := false
 MALLOC_SVELTE_FOR_LIBC32 := true
 
 # Build system escape hatches for legacy Intel mkbootimg / host tools

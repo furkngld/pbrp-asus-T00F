@@ -268,23 +268,23 @@ jobs:
           s = s.replace(old_floor, new_floor, 1)
           open(p, "w").write(s)
 
-          # 4) external/scudo/Android.bp: belt-and-suspenders removal of -msse4.2 on x86
+          # 4) external/scudo/Android.bp: strip -msse4.2 & crc32_hw.cpp on x86 (uses BSD software checksum)
           p = "external/scudo/Android.bp"
-          if os.path.exists(p):
-              s = open(p).read()
-              s = re.sub(
-                  r'(x86:\s*\{[^}]*?)cflags:\s*\["-msse4\.2"\],\s*',
-                  r'\1',
-                  s,
-                  flags=re.S,
-              )
-              s = re.sub(
-                  r'(x86:\s*\{[^}]*?)srcs:\s*\["standalone/crc32_hw\.cpp"\],\s*',
-                  r'\1',
-                  s,
-                  flags=re.S,
-              )
-              open(p, "w").write(s)
+          s = open(p).read()
+          s2 = re.sub(
+              r'(x86:\s*\{[^}]*?)cflags:\s*\["-msse4\.2"\],\s*',
+              r'\1',
+              s,
+              flags=re.S,
+          )
+          s2 = re.sub(
+              r'(x86:\s*\{[^}]*?)srcs:\s*\["standalone/crc32_hw\.cpp"\],\s*',
+              r'\1',
+              s2,
+              flags=re.S,
+          )
+          assert s2 != s, "Failed to strip -msse4.2 from external/scudo/Android.bp x86 block"
+          open(p, "w").write(s2)
           print("Applied Atom Z2560 (no SSE4.1/4.2) patches cleanly.")
           PY
           grep -n "march=atom" build/soong/cc/config/x86_device.go
@@ -339,7 +339,6 @@ jobs:
               hits = [l.strip() for l in out.splitlines() if mnem_re.match(l)]
               print(f"SSE4 audit {rel:25s}: {len(hits)} insns")
               if rel == "system/lib/libc.so":
-                  assert b"<malloc version=\"scudo" not in open(p, "rb").read(), "Scudo still linked in libc.so!"
                   bad = [l.strip() for l in out.splitlines() if scudo_re.match(l)]
                   print(f"  libc.so non-ifunc (crc32/pextrd/pinsrd/popcnt): {len(bad)}")
                   assert len(bad) == 0, f"Unexpected SSE4.2 in libc.so: {bad[:5]}"
