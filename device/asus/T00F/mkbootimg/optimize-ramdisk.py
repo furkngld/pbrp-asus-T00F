@@ -354,11 +354,96 @@ def should_drop_entry(name):
     return False
 
 
+def get_elf_needed(data, tmpdir):
+    tmp_p = os.path.join(tmpdir, "needed_check.elf")
+    with open(tmp_p, "wb") as f:
+        f.write(data)
+    res = subprocess.run(["readelf", "-d", tmp_p], capture_output=True, text=True)
+    if res.returncode != 0:
+        return []
+    needed = []
+    for line in res.stdout.splitlines():
+        if "(NEEDED)" in line and "[" in line and "]" in line:
+            needed.append(line.split("[", 1)[1].split("]", 1)[0])
+    return needed
+
+
+def inject_missing_needed_libs(entries, syslib_dir, tmpdir):
+    """Transitively inject any DT_NEEDED .so missing from recovery ramdisk."""
+    present = {
+        os.path.basename(e["name"])
+        for e in entries
+        if ".so" in os.path.basename(e["name"])
+    }
+    injected = []
+    queue = [
+        e["data"]
+        for e in entries
+        if stat.S_ISREG(e["mode"])
+        and e["data"].startswith(b"\x7fELF")
+        and e["name"].lstrip("./") in (
+            "system/bin/init",
+            "system/bin/recovery",
+            "system/bin/adbd",
+            "system/bin/sh",
+            "system/bin/linker",
+        )
+    ]
+    checked_libs = set()
+    # Map existing libs so we can follow transitive dependencies of already-present libs too
+    lib_data_map = {
+        os.path.basename(e["name"]): e["data"]
+        for e in entries
+        if stat.S_ISREG(e["mode"]) and e["data"].startswith(b"\x7fELF") and ".so" in os.path.basename(e["name"])
+    }
+    while queue:
+        blob = queue.pop(0)
+        for dep in get_elf_needed(blob, tmpdir):
+            if dep in checked_libs:
+                continue
+            checked_libs.add(dep)
+            if dep in present:
+                if dep in lib_data_map:
+                    queue.append(lib_data_map[dep])
+                continue
+            src = os.path.join(syslib_dir, dep) if syslib_dir else ""
+            if src and os.path.isfile(src):
+                with open(src, "rb") as f:
+                    dep_data = f.read()
+                entries.append({
+                    "ino": 0,
+                    "mode": stat.S_IFREG | 0o644,
+                    "uid": 0,
+                    "gid": 0,
+                    "nlink": 1,
+                    "mtime": 0,
+                    "devmajor": 0,
+                    "devminor": 0,
+                    "rdevmajor": 0,
+                    "rdevminor": 0,
+                    "name": f"system/lib/{dep}",
+                    "data": dep_data,
+                })
+                present.add(dep)
+                lib_data_map[dep] = dep_data
+                injected.append((dep, len(dep_data)))
+                queue.append(dep_data)
+            else:
+                raise RuntimeError(f"CRITICAL: missing required shared library '{dep}' (searched: {syslib_dir})")
+    if injected:
+        print(f"=== Injected {len(injected)} missing NEEDED shared libraries into system/lib/ ===")
+        for dep, sz in injected:
+            print(f"  + system/lib/{dep} ({sz:,} B)")
+    else:
+        print("=== Verified: all core recovery binaries have 0 missing NEEDED shared libraries ===")
+
+
 def main():
-    if len(sys.argv) != 3:
-        print(f"Usage: {sys.argv[0]} <input_ramdisk> <output_ramdisk_xz>", file=sys.stderr)
+    if len(sys.argv) not in (3, 4):
+        print(f"Usage: {sys.argv[0]} <input_ramdisk> <output_ramdisk_xz> [syslib_dir]", file=sys.stderr)
         sys.exit(1)
     in_path, out_path = sys.argv[1], sys.argv[2]
+    syslib_dir = sys.argv[3] if len(sys.argv) == 4 else None
     orig_size = os.path.getsize(in_path)
     raw_cpio = decompress_input(in_path)
     raw_entries = parse_newc_cpio(raw_cpio)
@@ -368,7 +453,7 @@ def main():
     print(f"=== Pruned {dropped} non-runtime/unused-terminfo entries ({dropped_bytes:,} B uncompressed) ===")
     print_audit(entries)
 
-    # 1. Strip ELFs losslessly; keep both original and level-0 PNG variants to pick smaller
+    # 1. Inject any missing transitive NEEDED libs, then strip ELFs losslessly
     strip_tool = find_strip_tool()
     elf_saved = 0
     elf_count = 0
@@ -376,6 +461,7 @@ def main():
     png_raw_delta = 0
     png_orig_map = {}
     with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(out_path))) as tmpdir:
+        inject_missing_needed_libs(entries, syslib_dir, tmpdir)
         for e in entries:
             if not stat.S_ISREG(e["mode"]) or not e["data"]:
                 continue

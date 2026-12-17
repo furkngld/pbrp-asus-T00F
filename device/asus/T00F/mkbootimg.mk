@@ -35,7 +35,7 @@ $(INSTALLED_RECOVERYIMAGE_TARGET): $(intel_mkbootimg) \
 	@echo $(BOARD_KERNEL_CMDLINE) > $(PRODUCT_OUT)/cmdline
 	@echo "----- Optimizing recovery ramdisk (lossless ELF strip, PNG level-0, dedup, BCJ+LZMA2) ------"
 	@ls -lh $(recovery_kernel) $(recovery_ramdisk)
-	python3 device/asus/T00F/mkbootimg/optimize-ramdisk.py $(recovery_ramdisk) $(PRODUCT_OUT)/ramdisk-recovery-xz.img
+	python3 device/asus/T00F/mkbootimg/optimize-ramdisk.py $(recovery_ramdisk) $(PRODUCT_OUT)/ramdisk-recovery-xz.img $(TARGET_OUT_SHARED_LIBRARIES)
 	@ls -lh $(PRODUCT_OUT)/ramdisk-recovery-xz.img
 	$(intel_mkbootimg) $(BASE_RECOVERY_IMAGE) $(recovery_kernel) $(PRODUCT_OUT)/ramdisk-recovery-xz.img $(cmdline) $@
 	@echo "Made recovery image: $@"${CL_RST}
