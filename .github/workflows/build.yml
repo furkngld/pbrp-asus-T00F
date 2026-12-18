@@ -690,7 +690,171 @@ jobs:
               if old_upd in s:
                   open(p, "w").write(s.replace(old_upd, new_upd, 1))
 
-          print("Applied Atom Z2560 + 60FPS SSSE3 UI + 720p font scaling + persistence/cache/language/slider + input/render patches cleanly.")
+          # 15) Center main button icon+title groups and icon-only button icons vertically
+          p = "bootable/recovery/gui/button.cpp"
+          s = open(p).read()
+          old_btn_x = (
+              "\tif (TextPlacement == TOP_RIGHT || TextPlacement == BOTTOM_LEFT) {\n"
+              "\t\tmIconX = mRenderX + ((mRenderW - mIconW - mTextW) / 10);\n"
+              "\t\tif (LText)\n"
+              "\t\t\tmIconX = mRenderX + ((mRenderW - mIconW - mTextW) / 20);\n"
+              "\t} else if (TextPlacement == BOTTOM_RIGHT)\n"
+              "\t\tmIconX = mRenderX + ((mRenderW - mIconW - mTextW) / 2);\n"
+          )
+          new_btn_x = (
+              "\tif (TextPlacement == TOP_RIGHT) {\n"
+              "\t\tmIconX = mRenderX + ((mRenderW - mIconW - mTextW) / 2);\n"
+              "\t} else if (TextPlacement == BOTTOM_LEFT) {\n"
+              "\t\tmIconX = mRenderX + ((mRenderW - mIconW - mTextW) / 10);\n"
+              "\t\tif (LText)\n"
+              "\t\t\tmIconX = mRenderX + ((mRenderW - mIconW - mTextW) / 20);\n"
+              "\t} else if (TextPlacement == BOTTOM_RIGHT)\n"
+              "\t\tmIconX = mRenderX + ((mRenderW - mIconW - mTextW) / 2);\n"
+          )
+          assert old_btn_x in s or new_btn_x in s, "GUIButton icon X layout block not found in button.cpp"
+          if old_btn_x in s:
+              s = s.replace(old_btn_x, new_btn_x, 1)
+          old_btn_y = "\tif (mIconH == 0 || mTextH == 0 || mIconH + mTextH > mRenderH)\n"
+          new_btn_y = "\tif (mIconH == 0 || mTextH == 0 || mTextW == 0 || mIconH + mTextH > mRenderH)\n"
+          assert old_btn_y in s or new_btn_y in s, "GUIButton icon Y layout condition not found in button.cpp"
+          if old_btn_y in s:
+              s = s.replace(old_btn_y, new_btn_y, 1)
+          old_btn_text_y = (
+              "\t\tif (TextPlacement == TOP_RIGHT) {\n"
+              "\t\t\tmIconY = mRenderY + (divisor / 5);\n"
+              "\t\t\tmTextY = mIconY + (mIconH > mTextH ? mIconH - mTextH : 0);\n"
+              "\t\t}\n"
+          )
+          new_btn_text_y = (
+              "\t\tif (TextPlacement == TOP_RIGHT) {\n"
+              "\t\t\tint baseY = mRenderY + (divisor / 5);\n"
+              "\t\t\tmIconY = baseY;\n"
+              "\t\t\tmTextY = baseY;\n"
+              "\t\t\tif (mIconH >= mTextH) {\n"
+              "\t\t\t\tmTextY = baseY + ((mIconH - mTextH) / 2);\n"
+              "\t\t\t} else {\n"
+              "\t\t\t\tmIconY = baseY + ((mTextH - mIconH) / 2);\n"
+              "\t\t\t}\n"
+              "\t\t}\n"
+          )
+          assert old_btn_text_y in s or new_btn_text_y in s, "GUIButton TOP_RIGHT label alignment block not found in button.cpp"
+          if old_btn_text_y in s:
+              s = s.replace(old_btn_text_y, new_btn_text_y, 1)
+          open(p, "w").write(s)
+
+          # 16) Fast SSSE3 software rendering for fills, RGBA PNG blits and A8 text
+          for fn in ("gr_fast.h", "gr_fast.cpp"):
+              srcp = "device/asus/T00F/pbrp/" + fn
+              dstp = "bootable/recovery/minuitwrp/" + fn
+              assert os.path.exists(srcp), f"missing {srcp} in device tree"
+              open(dstp, "wb").write(open(srcp, "rb").read())
+          p = "bootable/recovery/minuitwrp/Android.bp"
+          s = open(p).read()
+          old_gfx_src = '        "graphics.cpp",\n'
+          new_gfx_src = '        "graphics.cpp",\n        "gr_fast.cpp",\n'
+          assert old_gfx_src in s or new_gfx_src in s, "graphics.cpp src entry not found in minuitwrp/Android.bp"
+          if '"gr_fast.cpp"' not in s:
+              open(p, "w").write(s.replace(old_gfx_src, new_gfx_src, 1))
+          p = "bootable/recovery/minuitwrp/graphics.cpp"
+          s = open(p).read()
+          if '#include "gr_fast.h"' not in s:
+              old_inc = '#include "minuitwrp/truetype.hpp"\n'
+              assert old_inc in s, "truetype.hpp include not found in graphics.cpp"
+              s = s.replace(old_inc, old_inc + '#include "gr_fast.h"\n', 1)
+          old_clip = "void gr_clip(int x, int y, int w, int h)\n{\n    GGLContext *gl = gr_context;\n"
+          new_clip = "void gr_clip(int x, int y, int w, int h)\n{\n    GGLContext *gl = gr_context;\n    gr_fast_set_clip(x, y, w, h);\n"
+          assert old_clip in s, "gr_clip block not found in graphics.cpp"
+          s = s.replace(old_clip, new_clip, 1)
+          old_noclip = (
+              "void gr_noclip()\n{\n    GGLContext *gl = gr_context;\n"
+              "    gl->scissor(gl, 0, 0,\n"
+              "                gr_draw->width - 2 * overscan_offset_x,\n"
+              "                gr_draw->height - 2 * overscan_offset_y);\n"
+              "    gl->disable(gl, GGL_SCISSOR_TEST);\n}"
+          )
+          new_noclip = (
+              "void gr_noclip()\n{\n    GGLContext *gl = gr_context;\n"
+              "    gl->scissor(gl, 0, 0,\n"
+              "                gr_draw->width - 2 * overscan_offset_x,\n"
+              "                gr_draw->height - 2 * overscan_offset_y);\n"
+              "    gl->disable(gl, GGL_SCISSOR_TEST);\n"
+              "    gr_fast_reset_clip(gr_draw->width - 2 * overscan_offset_x,\n"
+              "                       gr_draw->height - 2 * overscan_offset_y);\n}"
+          )
+          assert old_noclip in s or new_noclip in s, "gr_noclip block not found in graphics.cpp"
+          if old_noclip in s:
+              s = s.replace(old_noclip, new_noclip, 1)
+          old_color = "void gr_color(unsigned char r, unsigned char g, unsigned char b, unsigned char a)\n{\n    GGLContext *gl = gr_context;\n"
+          new_color = "void gr_color(unsigned char r, unsigned char g, unsigned char b, unsigned char a)\n{\n    GGLContext *gl = gr_context;\n    gr_fast_set_color(r, g, b, a);\n"
+          assert old_color in s or new_color in s, "gr_color block not found in graphics.cpp"
+          if old_color in s:
+              s = s.replace(old_color, new_color, 1)
+          old_init = (
+              "    gl->activeTexture(gl, 0);\n"
+              "    gl->enable(gl, GGL_BLEND);\n"
+              "    gl->blendFunc(gl, GGL_SRC_ALPHA, GGL_ONE_MINUS_SRC_ALPHA);\n\n"
+              "    gr_flip();\n"
+          )
+          new_init = (
+              "    gl->activeTexture(gl, 0);\n"
+              "    gl->enable(gl, GGL_BLEND);\n"
+              "    gl->blendFunc(gl, GGL_SRC_ALPHA, GGL_ONE_MINUS_SRC_ALPHA);\n\n"
+              "    gr_fast_set_target(gr_draw);\n"
+              "    gr_fast_reset_clip(gr_draw->width, gr_draw->height);\n\n"
+              "    gr_flip();\n"
+          )
+          assert old_init in s or new_init in s, "gr_init pixelflinger setup not found in graphics.cpp"
+          if old_init in s:
+              s = s.replace(old_init, new_init, 1)
+          old_fill = "void gr_fill(int x, int y, int w, int h)\n{\n    GGLContext *gl = gr_context;\n"
+          new_fill = "void gr_fill(int x, int y, int w, int h)\n{\n    if (gr_fast_fill(x, y, w, h))\n        return;\n\n    GGLContext *gl = gr_context;\n"
+          assert old_fill in s or new_fill in s, "gr_fill block not found in graphics.cpp"
+          if old_fill in s:
+              s = s.replace(old_fill, new_fill, 1)
+          old_blit = "void gr_blit(gr_surface source, int sx, int sy, int w, int h, int dx, int dy)\n{\n    if (gr_context == NULL) {\n"
+          new_blit = "void gr_blit(gr_surface source, int sx, int sy, int w, int h, int dx, int dy)\n{\n    if (gr_fast_blit(source, sx, sy, w, h, dx, dy))\n        return;\n\n    if (gr_context == NULL) {\n"
+          assert old_blit in s or new_blit in s, "gr_blit block not found in graphics.cpp"
+          if old_blit in s:
+              s = s.replace(old_blit, new_blit, 1)
+          open(p, "w").write(s)
+
+          p = "bootable/recovery/minuitwrp/truetype.cpp"
+          s = open(p).read()
+          old_tr_decl = "extern unsigned int gr_rotation;\n"
+          new_tr_decl = "extern unsigned int gr_rotation;\nextern int gr_ttf_blit_a8_fast(const void* surface, int x, int y, int max_height);\n"
+          assert old_tr_decl in s, "gr_rotation extern not found in truetype.cpp"
+          if "gr_ttf_blit_a8_fast" not in s:
+              s = s.replace(old_tr_decl, new_tr_decl, 1)
+          old_tr_call = (
+              "\t\t\tpthread_mutex_unlock(&font->mutex);\n"
+              "\t\t\treturn 0;\n"
+              "\t\t}\n"
+              "\t}\n\n"
+              "\t// Figuring out display coordinates works for gr_rotation == 0 too,\n"
+          )
+          new_tr_call = (
+              "\t\t\tpthread_mutex_unlock(&font->mutex);\n"
+              "\t\t\treturn 0;\n"
+              "\t\t}\n"
+              "\t}\n\n"
+              "\tif (gr_rotation == 0 && gr_ttf_blit_a8_fast(&e->surface, x, y, y_bottom - y)) {\n"
+              "\t\tpthread_mutex_unlock(&font->mutex);\n"
+              "\t\treturn res;\n"
+              "\t}\n\n"
+              "\t// Figuring out display coordinates works for gr_rotation == 0 too,\n"
+          )
+          assert old_tr_call in s or new_tr_call in s, "gr_ttf_textExWH max_height block not found in truetype.cpp"
+          if old_tr_call in s:
+              s = s.replace(old_tr_call, new_tr_call, 1)
+          open(p, "w").write(s)
+
+          # 17) Install the corrected Turkish language file
+          lang_src = "device/asus/T00F/pbrp/tr.xml"
+          lang_dst = "bootable/recovery/gui/theme/common/languages/tr.xml"
+          assert os.path.exists(lang_src), "device/asus/T00F/pbrp/tr.xml missing in device tree"
+          open(lang_dst, "wb").write(open(lang_src, "rb").read())
+
+          print("Applied Atom Z2560 + 60FPS SSSE3 UI + 720p font scaling + persistence/cache/language/slider + input/render + button/graphics + fast-render/turkish patches cleanly.")
           PY
           grep -n "march=atom" build/soong/cc/config/x86_device.go
           export USE_CCACHE=1
