@@ -294,13 +294,71 @@ jobs:
           if old_bl in s:
               open(p, "w").write(s.replace(old_bl, new_bl, 1))
 
-          # 6) bootable/recovery/gui/gui.cpp: fix 2-FPS scroll/swipe stall (loopTimer jumped to 500ms while touch events arrived)
+          # 6) bootable/recovery/gui/gui.cpp: fix 2-FPS scroll/swipe stall and keep touch input drained per frame
           p = "bootable/recovery/gui/gui.cpp"
           s = open(p).read()
-          old_lt = "long timeout = got_event ? 500000000 : (1.0 / TW_FRAMERATE * 1000000000);"
-          new_lt = "long timeout = (long)(1000000000LL / TW_FRAMERATE);"
-          assert old_lt in s, "loopTimer timeout line not found in gui/gui.cpp"
-          open(p, "w").write(s.replace(old_lt, new_lt, 1))
+          old_timer = (
+              "\tdo\n"
+              "\t{\n"
+              "\t\tbool got_event = input_handler.processInput(input_timeout_ms); // get inputs but don't send drag notices\n"
+              "\t\ttimespec curTime;\n"
+              "\t\tclock_gettime(CLOCK_MONOTONIC, &curTime);\n"
+              "\n"
+              "\t\ttimespec diff = TWFunc::timespec_diff(lastCall, curTime);\n"
+              "\n"
+              "\t\t// This is really 2 or TW_FRAMERATE times per second\n"
+              "\t\t// As long as we get events, increase the timeout so we can catch up with input\n"
+              "\t\tlong timeout = got_event ? 500000000 : (1.0 / TW_FRAMERATE * 1000000000);\n"
+              "\n"
+              "\t\tif (diff.tv_sec || diff.tv_nsec > timeout)\n"
+              "\t\t{\n"
+              "\t\t\t// int32_t input_time = TWFunc::timespec_diff_ms(lastCall, curTime);\n"
+              "\t\t\t// LOGINFO(\"loopTimer(): %u ms, count: %u\\n\", input_time, count);\n"
+              "\n"
+              "\t\t\tlastCall = curTime;\n"
+              "\t\t\tinput_handler.handleDrag(); // send only drag notices if needed\n"
+              "\t\t\treturn;\n"
+              "\t\t}\n"
+              "\n"
+              "\t\t// We need to sleep some period time microseconds\n"
+              "\t\t//unsigned int sleepTime = 33333 -(diff.tv_nsec / 1000);\n"
+              "\t\t//usleep(sleepTime); // removed so we can scan for input\n"
+              "\t\tinput_timeout_ms = 0;\n"
+              "\t} while (1);"
+          )
+          new_timer = (
+              "\tdo\n"
+              "\t{\n"
+              "\t\tbool got_event = input_handler.processInput(input_timeout_ms); // get inputs but don't send drag notices\n"
+              "\t\ttimespec curTime;\n"
+              "\t\tclock_gettime(CLOCK_MONOTONIC, &curTime);\n"
+              "\n"
+              "\t\ttimespec diff = TWFunc::timespec_diff(lastCall, curTime);\n"
+              "\n"
+              "\t\tlong timeout = (long)(1000000000LL / TW_FRAMERATE);\n"
+              "\n"
+              "\t\tif (diff.tv_sec || diff.tv_nsec > timeout)\n"
+              "\t\t{\n"
+              "\t\t\t// If rendering fell behind, drain all queued input without waiting so\n"
+              "\t\t\t// the next frame uses the latest touch coordinates and stale events\n"
+              "\t\t\t// cannot pile up (which made swipe/scroll feel frozen after heavy pages).\n"
+              "\t\t\tif (got_event)\n"
+              "\t\t\t{\n"
+              "\t\t\t\twhile (input_handler.processInput(0)) { }\n"
+              "\t\t\t\tclock_gettime(CLOCK_MONOTONIC, &curTime);\n"
+              "\t\t\t}\n"
+              "\n"
+              "\t\t\tlastCall = curTime;\n"
+              "\t\t\tinput_handler.handleDrag(); // send only drag notices if needed\n"
+              "\t\t\treturn;\n"
+              "\t\t}\n"
+              "\n"
+              "\t\tinput_timeout_ms = 0;\n"
+              "\t} while (1);"
+          )
+          assert old_timer in s or new_timer in s, "loopTimer block not found in gui/gui.cpp"
+          if old_timer in s:
+              open(p, "w").write(s.replace(old_timer, new_timer, 1))
 
           # 7) bootable/recovery/minuitwrp/graphics_fbdev.cpp: single-pass SSSE3 pshufb BGRA copy (cuts VRAM/RAM bandwidth in half)
           import textwrap
@@ -604,7 +662,35 @@ jobs:
           if old_slider in s:
               open(p, "w").write(s.replace(old_slider, new_slider, 1))
 
-          print("Applied Atom Z2560 + 60FPS SSSE3 UI + 720p font scaling + persistence/cache/language/slider patches cleanly.")
+          # 14) Drop redundant per-object Render() inside scroll/console Update() (PageManager::Render redraws it right after)
+          for rel in (
+              "gui/listbox.cpp",
+              "gui/fileselector.cpp",
+              "gui/partitionlist.cpp",
+              "gui/console.cpp",
+              "gui/terminal.cpp",
+              "gui/textbox.cpp",
+          ):
+              p = "bootable/recovery/" + rel
+              s = open(p).read()
+              old_upd = (
+                  "\tif (mUpdate) {\n"
+                  "\t\tmUpdate = 0;\n"
+                  "\t\tif (Render() == 0)\n"
+                  "\t\t\treturn 2;\n"
+                  "\t}"
+              )
+              new_upd = (
+                  "\tif (mUpdate) {\n"
+                  "\t\tmUpdate = 0;\n"
+                  "\t\treturn 2;\n"
+                  "\t}"
+              )
+              assert old_upd in s or new_upd in s, f"list Update render block not found in {rel}"
+              if old_upd in s:
+                  open(p, "w").write(s.replace(old_upd, new_upd, 1))
+
+          print("Applied Atom Z2560 + 60FPS SSSE3 UI + 720p font scaling + persistence/cache/language/slider + input/render patches cleanly.")
           PY
           grep -n "march=atom" build/soong/cc/config/x86_device.go
           export USE_CCACHE=1
