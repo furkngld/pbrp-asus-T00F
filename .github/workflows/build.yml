@@ -393,7 +393,218 @@ jobs:
           new_sl = '<font name="font_slider" filename="pb.ttf" size="32"/>'
           assert old_sl in s, "font_slider not found in portrait_hdpi/ui.xml"
           open(p, "w").write(s.replace(old_sl, new_sl, 1))
-          print("Applied Atom Z2560 + 60FPS SSSE3 UI + 720p font scaling patches cleanly.")
+          # 10) Initialize tw_settings_path on non-crypto builds (PBRP only sets it in Post_Decrypt under TW_INCLUDE_CRYPTO)
+          p = "bootable/recovery/partitionmanager.cpp"
+          s = open(p).read()
+          old_settings = (
+              'void TWPartitionManager::Setup_Settings_Storage_Partition(TWPartition* Part) {\n'
+              '\tDataManager::SetValue("tw_storage_path", Part->Storage_Path);\n'
+              '}'
+          )
+          new_settings = (
+              'void TWPartitionManager::Setup_Settings_Storage_Partition(TWPartition* Part) {\n'
+              '\tDataManager::SetValue("tw_storage_path", Part->Storage_Path);\n'
+              '\tDataManager::SetValue("tw_settings_path", TW_STORAGE_PATH);\n'
+              '}'
+          )
+          assert old_settings in s or new_settings in s, "Setup_Settings_Storage_Partition block not found in partitionmanager.cpp"
+          if old_settings in s:
+              open(p, "w").write(s.replace(old_settings, new_settings, 1))
+
+          # 11) Bound the TTF string cache on all text paths and trim it to STRING_CACHE_TRUNCATE_ENTRIES
+          p = "bootable/recovery/minuitwrp/truetype.cpp"
+          s = open(p).read()
+          old_truncate = (
+              "void twrpTruetype::gr_ttf_string_cache_truncate(TrueTypeFont *font) {\n"
+              "\tStringCacheMap::iterator stringCacheItr;\n"
+              "\n"
+              "\tif (font->string_cache.size() == STRING_CACHE_MAX_ENTRIES) {\n"
+              "\t\tStringCacheEntry *truncateEntry = nullptr;\n"
+              "\t\tstringCacheItr = font->string_cache.begin();\n"
+              "\t\tint deleteCtr = 0;\n"
+              "\t\twhile (stringCacheItr != font->string_cache.end() || deleteCtr == (STRING_CACHE_MAX_ENTRIES - 1)) {\n"
+              "\t\t\ttruncateEntry = stringCacheItr->second;\n"
+              "\t\t\tgr_ttf_freeStringCache(truncateEntry->key, truncateEntry, nullptr);\n"
+              "\t\t\tstringCacheItr = font->string_cache.erase(stringCacheItr);\n"
+              "\t\t\tdeleteCtr++;\n"
+              "\t\t}\n"
+              "\t}\n"
+              "}"
+          )
+          new_truncate = (
+              "void twrpTruetype::gr_ttf_string_cache_truncate(TrueTypeFont *font) {\n"
+              "\tStringCacheMap::iterator stringCacheItr;\n"
+              "\n"
+              "\tif (font->string_cache.size() >= STRING_CACHE_MAX_ENTRIES) {\n"
+              "\t\twhile (font->string_cache.size() > STRING_CACHE_TRUNCATE_ENTRIES) {\n"
+              "\t\t\tstringCacheItr = font->string_cache.begin();\n"
+              "\t\t\tStringCacheEntry *truncateEntry = stringCacheItr->second;\n"
+              "\t\t\tgr_ttf_freeStringCache(truncateEntry->key, truncateEntry, nullptr);\n"
+              "\t\t\tfont->string_cache.erase(stringCacheItr);\n"
+              "\t\t}\n"
+              "\t}\n"
+              "}"
+          )
+          assert old_truncate in s or new_truncate in s, "gr_ttf_string_cache_truncate block not found in truetype.cpp"
+          if old_truncate in s:
+              s = s.replace(old_truncate, new_truncate, 1)
+          old_cache_get = (
+              "\tstringCacheItr = font->string_cache.find(k);\n"
+              "\tif (stringCacheItr == font->string_cache.end()) {\n"
+              "\t\tres = new StringCacheEntry;"
+          )
+          new_cache_get = (
+              "\tstringCacheItr = font->string_cache.find(k);\n"
+              "\tif (stringCacheItr == font->string_cache.end()) {\n"
+              "\t\tgr_ttf_string_cache_truncate(font);\n"
+              "\t\tres = new StringCacheEntry;"
+          )
+          assert old_cache_get in s or new_cache_get in s, "gr_ttf_string_cache_get block not found in truetype.cpp"
+          if old_cache_get in s:
+              s = s.replace(old_cache_get, new_cache_get, 1)
+          old_measure = (
+              "\tpthread_mutex_lock(&f->mutex);\n"
+              "\tgr_ttf_string_cache_truncate(f);\n"
+              "\tStringCacheEntry *e = gr_ttf_string_cache_get(f, s, -1);"
+          )
+          new_measure = (
+              "\tpthread_mutex_lock(&f->mutex);\n"
+              "\tStringCacheEntry *e = gr_ttf_string_cache_get(f, s, -1);"
+          )
+          assert old_measure in s or new_measure in s, "gr_ttf_measureEx truncate call not found in truetype.cpp"
+          if old_measure in s:
+              s = s.replace(old_measure, new_measure, 1)
+          open(p, "w").write(s)
+
+          # 12) Add the missing select_language overlay page (theme already has overlay actions pointing to it)
+          p = "bootable/recovery/gui/theme/common/portrait.xml"
+          s = open(p).read()
+          new_page = "\n".join([
+              '\t\t<page name="select_language">',
+              '\t\t\t<fill color="%semi_transparent%">',
+              '\t\t\t\t<placement x="%x%" y="%y%" w="%screen_width%" h="%screen_height%"/>',
+              '\t\t\t</fill>',
+              '',
+              '\t\t\t<fill color="%background_color%">',
+              '\t\t\t\t<placement x="%indent%" y="%row5_y%" w="%content_width%" h="%dialog_height%"/>',
+              '\t\t\t</fill>',
+              '',
+              '\t\t\t<listbox>',
+              '\t\t\t\t<placement x="%col1_x_left%" y="%row5_y%" w="%content_overlay_width%" h="%partitionlist_storage_height%"/>',
+              '\t\t\t\t<text>{@select_language=Select Language:}</text>',
+              '\t\t\t\t<icon selected="radio_true" unselected="radio_false"/>',
+              '\t\t\t\t<data name="tw_language"/>',
+              '\t\t\t</listbox>',
+              '',
+              '\t\t\t<button style="button_third_width">',
+              '\t\t\t\t<placement x="%dialog_button_x%" y="%row14_y%"/>',
+              '\t\t\t\t<text>{@ok_btn=OK}</text>',
+              '\t\t\t\t<actions>',
+              '\t\t\t\t\t<action function="overlay"/>',
+              '\t\t\t\t\t<action function="setlanguage"></action>',
+              '\t\t\t\t</actions>',
+              '\t\t\t</button>',
+              '',
+              '\t\t\t<fill color="#000000">',
+              '\t\t\t\t<placement x="%x%" y="%row25_y%" w="%screen_width%" h="%navbar_height%"/>',
+              '\t\t\t</fill>',
+              '',
+              '\t\t\t<button>',
+              '\t\t\t\t<condition var1="tw_samsung_navbar" op="!=" var2="1"/>',
+              '\t\t\t\t<placement x="%back_button_x%" y="%navbar_btn_y%" placement="4"/>',
+              '\t\t\t\t<image resource="back"/>',
+              '\t\t\t\t<condition var1="tw_busy" var2="0"/>',
+              '\t\t\t\t<actions>',
+              '\t\t\t\t\t<action function="overlay"/>',
+              '\t\t\t\t\t<action function="key">%tw_back%</action>',
+              '\t\t\t\t</actions>',
+              '\t\t\t</button>',
+              '',
+              '\t\t\t<button>',
+              '\t\t\t\t<condition var1="tw_samsung_navbar" op="=" var2="1"/>',
+              '\t\t\t\t<placement x="%back_button_x%" y="%navbar_btn_y%" placement="4"/>',
+              '\t\t\t\t<image resource="console"/>',
+              '\t\t\t\t<condition var1="tw_busy" var2="0"/>',
+              '\t\t\t\t<action function="overlay">slideout</action>',
+              '\t\t\t</button>',
+              '',
+              '\t\t\t<button>',
+              '\t\t\t\t<placement x="%center_x%" y="%navbar_btn_y%" placement="4"/>',
+              '\t\t\t\t<image resource="home"/>',
+              '\t\t\t\t<condition var1="tw_busy" var2="0"/>',
+              '\t\t\t\t<actions>',
+              '\t\t\t\t\t<action function="overlay"/>',
+              '\t\t\t\t\t<action function="key">home</action>',
+              '\t\t\t\t</actions>',
+              '\t\t\t</button>',
+              '',
+              '\t\t\t<button>',
+              '\t\t\t\t<condition var1="tw_samsung_navbar" op="!=" var2="1"/>',
+              '\t\t\t\t<placement x="%console_button_x%" y="%navbar_btn_y%" placement="4"/>',
+              '\t\t\t\t<image resource="console"/>',
+              '\t\t\t\t<condition var1="tw_busy" var2="0"/>',
+              '\t\t\t\t<action function="overlay">slideout</action>',
+              '\t\t\t</button>',
+              '',
+              '\t\t\t<button>',
+              '\t\t\t\t<condition var1="tw_samsung_navbar" op="=" var2="1"/>',
+              '\t\t\t\t<placement x="%console_button_x%" y="%navbar_btn_y%" placement="4"/>',
+              '\t\t\t\t<image resource="back"/>',
+              '\t\t\t\t<condition var1="tw_busy" var2="0"/>',
+              '\t\t\t\t<actions>',
+              '\t\t\t\t\t<action function="overlay"/>',
+              '\t\t\t\t\t<action function="key">%tw_back%</action>',
+              '\t\t\t\t</actions>',
+              '\t\t\t</button>',
+              '',
+              '\t\t\t<action>',
+              '\t\t\t\t<touch key="power+voldown"/>',
+              '\t\t\t\t<action function="screenshot"/>',
+              '\t\t\t</action>',
+              '',
+              '\t\t\t<action>',
+              '\t\t\t\t<touch hkey="volup"/>',
+              '\t\t\t\t<action function="flashlight"/>',
+              '\t\t\t</action>',
+              '\t\t</page>',
+          ])
+          if '<page name="select_language">' not in s:
+              anchor = '\t\t<page name="copylog">\n'
+              assert s.count(anchor) == 1, "copylog page anchor not unique in portrait.xml"
+              s = s.replace(anchor, new_page + "\n\n" + anchor, 1)
+              open(p, "w").write(s)
+          assert s.count('<page name="select_language">') == 1, "select_language page missing or duplicated"
+          assert '<data name="tw_language"/>' in s and '<action function="setlanguage"></action>' in s
+
+          # 13) Draw the slider touch icon before the label so swipe text stays readable during drag (matches TWRP upstream)
+          p = "bootable/recovery/gui/slider.cpp"
+          s = open(p).read()
+          old_slider = (
+              "\tif (sSliderLabel) {\n"
+              "\t\tret = sSliderLabel->Render();\n"
+              "\t}\n"
+              "\n"
+              "\t// Draw the touch icon\n"
+              "\tif (sTouch && sTouch->GetResource())\n"
+              "\t\tgr_blit(sTouch->GetResource(), 0, 0, sTouchW, sTouchH, sCurTouchX, (mRenderY + ((mRenderH - sTouchH) / 2)));\n"
+              "\n"
+              "\tif (ret < 0)\t\treturn ret;"
+          )
+          new_slider = (
+              "\t// Draw the touch icon\n"
+              "\tif (sTouch && sTouch->GetResource())\n"
+              "\t\tgr_blit(sTouch->GetResource(), 0, 0, sTouchW, sTouchH, sCurTouchX, (mRenderY + ((mRenderH - sTouchH) / 2)));\n"
+              "\n"
+              "\tif (sSliderLabel) {\n"
+              "\t\tret = sSliderLabel->Render();\n"
+              "\t\tif (ret < 0)\t\treturn ret;\n"
+              "\t}"
+          )
+          assert old_slider in s or new_slider in s, "GUISlider::Render label/touch block not found in slider.cpp"
+          if old_slider in s:
+              open(p, "w").write(s.replace(old_slider, new_slider, 1))
+
+          print("Applied Atom Z2560 + 60FPS SSSE3 UI + 720p font scaling + persistence/cache/language/slider patches cleanly.")
           PY
           grep -n "march=atom" build/soong/cc/config/x86_device.go
           export USE_CCACHE=1
