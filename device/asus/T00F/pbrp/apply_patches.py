@@ -624,4 +624,162 @@ lang_dst = "bootable/recovery/gui/theme/common/languages/tr.xml"
 assert os.path.exists(lang_src), "device/asus/T00F/pbrp/tr.xml missing in device tree"
 open(lang_dst, "wb").write(open(lang_src, "rb").read())
 
-print("Applied Atom Z2560 + 60FPS SSSE3 UI + 720p font scaling + persistence/cache/language/slider + input/render + button/graphics + fast-render/turkish patches cleanly.")
+# 18) packages/modules/adb/daemon/usb.cpp: synchronous FunctionFS read/write for Linux 3.10 (no kernel AIO in f_fs.c)
+p = "packages/modules/adb/daemon/usb.cpp"
+if os.path.exists(p):
+    s = open(p).read()
+    old_aio_init = "        aio_context_ = ScopedAioContext::Create(kUsbReadQueueDepth + kUsbWriteQueueDepth);"
+    new_aio_init = "        // Linux 3.10 f_fs.c lacks aio_read/aio_write; StartWorker uses synchronous read/write threads."
+    assert old_aio_init in s or new_aio_init in s, "aio_context_ init not found in usb.cpp"
+    if old_aio_init in s:
+        s = s.replace(old_aio_init, new_aio_init, 1)
+
+    old_sw = (
+        "    void StartWorker() {\n"
+        "        CHECK(!worker_started_);\n"
+        "        worker_started_ = true;\n"
+        "        worker_thread_ = std::thread([this]() {\n"
+        '            adb_thread_setname("UsbFfs-worker");\n'
+        '            LOG(INFO) << "UsbFfs-worker thread spawned";\n\n'
+        "            for (size_t i = 0; i < kUsbReadQueueDepth; ++i) {\n"
+        "                read_requests_[i] = CreateReadBlock(next_read_id_++);\n"
+        "                if (!SubmitRead(&read_requests_[i])) {\n"
+        "                    return;\n"
+        "                }\n"
+        "            }\n\n"
+        "            while (!stopped_) {\n"
+        "                uint64_t dummy;\n"
+        "                ssize_t rc = adb_read(worker_event_fd_.get(), &dummy, sizeof(dummy));\n"
+        "                if (rc == -1) {\n"
+        '                    PLOG(FATAL) << "failed to read from eventfd";\n'
+        "                } else if (rc == 0) {\n"
+        '                    LOG(FATAL) << "hit EOF on eventfd";\n'
+        "                }\n\n"
+        "                ReadEvents();\n\n"
+        "                std::lock_guard<std::mutex> lock(write_mutex_);\n"
+        "                SubmitWrites();\n"
+        "            }\n"
+        "        });\n"
+        "    }"
+    )
+    new_sw = (
+        "    void StartWorker() {\n"
+        "        CHECK(!worker_started_);\n"
+        "        worker_started_ = true;\n"
+        "        read_thread_ = std::thread([this]() {\n"
+        '            adb_thread_setname("UsbFfs-sync-read");\n'
+        '            LOG(INFO) << "UsbFfs-sync-read thread spawned";\n'
+        "            Block buf(kUsbReadSize);\n"
+        "            while (!stopped_) {\n"
+        "                ssize_t rc = ::read(read_fd_.get(), buf.data(), buf.size());\n"
+        "                if (rc < 0) {\n"
+        "                    if (errno == EINTR && !stopped_) continue;\n"
+        "                    if (!stopped_) {\n"
+        '                        HandleError(StringPrintf("sync read failed: %s", strerror(errno)));\n'
+        "                    }\n"
+        "                    break;\n"
+        "                }\n"
+        "                if (rc == 0) {\n"
+        '                    HandleError("sync read EOF");\n'
+        "                    break;\n"
+        "                }\n"
+        "                connection_started_ = true;\n"
+        "                IoReadBlock blk;\n"
+        "                blk.payload = Block(static_cast<size_t>(rc));\n"
+        "                memcpy(blk.payload.data(), buf.data(), static_cast<size_t>(rc));\n"
+        "                if (!blk.payload.empty()) {\n"
+        "                    if (!incoming_header_.has_value()) {\n"
+        "                        if (blk.payload.size() != sizeof(amessage)) {\n"
+        '                            HandleError("received packet of unexpected length while reading header");\n'
+        "                            break;\n"
+        "                        }\n"
+        "                        amessage& msg = incoming_header_.emplace();\n"
+        "                        memcpy(&msg, blk.payload.data(), sizeof(msg));\n"
+        '                        LOG(DEBUG) << "USB read:" << dump_header(&msg);\n'
+        "                        if (msg.command == A_CNXN) {\n"
+        "                            CancelWrites();\n"
+        "                        }\n"
+        "                    } else {\n"
+        "                        size_t bytes_left = incoming_header_->data_length - incoming_payload_.size();\n"
+        "                        if (blk.payload.size() > bytes_left) {\n"
+        '                            HandleError("received too many bytes while waiting for payload");\n'
+        "                            break;\n"
+        "                        }\n"
+        "                        incoming_payload_.append(std::move(blk.payload));\n"
+        "                    }\n"
+        "                    if (incoming_header_->data_length == incoming_payload_.size()) {\n"
+        "                        auto packet = std::make_unique<apacket>();\n"
+        "                        packet->msg = *incoming_header_;\n"
+        "                        packet->payload = std::move(incoming_payload_).coalesce();\n"
+        "                        transport_->HandleRead(std::move(packet));\n"
+        "                        incoming_header_.reset();\n"
+        "                        incoming_payload_.clear();\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n"
+        "        });\n"
+        "        worker_thread_ = std::thread([this]() {\n"
+        '            adb_thread_setname("UsbFfs-sync-write");\n'
+        '            LOG(INFO) << "UsbFfs-sync-write thread spawned";\n'
+        "            while (!stopped_) {\n"
+        "                uint64_t dummy;\n"
+        "                ssize_t rc = adb_read(worker_event_fd_.get(), &dummy, sizeof(dummy));\n"
+        "                if (rc <= 0) break;\n"
+        "                while (!stopped_) {\n"
+        "                    std::shared_ptr<Block> payload;\n"
+        "                    size_t off = 0, len = 0;\n"
+        "                    {\n"
+        "                        std::lock_guard<std::mutex> lock(write_mutex_);\n"
+        "                        if (write_requests_.empty()) break;\n"
+        "                        auto& front = write_requests_.front();\n"
+        "                        payload = front.payload.block;\n"
+        "                        off = front.payload.begin_offset_;\n"
+        "                        len = front.payload.size();\n"
+        "                        write_requests_.pop_front();\n"
+        "                    }\n"
+        "                    size_t written = 0;\n"
+        "                    while (written < len && !stopped_) {\n"
+        "                        ssize_t w = ::write(write_fd_.get(), payload->data() + off + written, len - written);\n"
+        "                        if (w < 0) {\n"
+        "                            if (errno == EINTR && !stopped_) continue;\n"
+        "                            if (!stopped_) {\n"
+        '                                HandleError(StringPrintf("sync write failed: %s", strerror(errno)));\n'
+        "                            }\n"
+        "                            return;\n"
+        "                        }\n"
+        "                        written += static_cast<size_t>(w);\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n"
+        "        });\n"
+        "    }"
+    )
+    assert old_sw in s or "UsbFfs-sync-read" in s, "StartWorker block not found in usb.cpp"
+    if old_sw in s:
+        s = s.replace(old_sw, new_sw, 1)
+
+    old_stop_end = "        worker_thread_.join();\n    }"
+    new_stop_end = (
+        "        if (read_thread_.joinable()) {\n"
+        "            pthread_t rt = read_thread_.native_handle();\n"
+        "            for (int k = 0; k < 20; ++k) {\n"
+        "                if (pthread_kill(rt, kInterruptionSignal) != 0) break;\n"
+        "                std::this_thread::sleep_for(50ms);\n"
+        "                if (pthread_kill(rt, 0) == ESRCH) break;\n"
+        "            }\n"
+        "            read_thread_.join();\n"
+        "        }\n"
+        "        worker_thread_.join();\n    }"
+    )
+    assert old_stop_end in s or "read_thread_.join()" in s, "StopWorker join not found in usb.cpp"
+    if old_stop_end in s:
+        s = s.replace(old_stop_end, new_stop_end, 1)
+
+    old_wt = "    std::thread worker_thread_;"
+    new_wt = "    std::thread worker_thread_;\n    std::thread read_thread_;"
+    assert old_wt in s, "worker_thread_ field not found in usb.cpp"
+    if "std::thread read_thread_;" not in s:
+        s = s.replace(old_wt, new_wt, 1)
+    open(p, "w").write(s)
+
+print("Applied Atom Z2560 + 60FPS SSSE3 UI + 720p font scaling + persistence/cache/language/slider + input/render + button/graphics + fast-render/turkish + sync-adbd patches cleanly.")
