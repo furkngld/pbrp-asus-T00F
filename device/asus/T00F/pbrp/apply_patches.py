@@ -628,6 +628,12 @@ open(lang_dst, "wb").write(open(lang_src, "rb").read())
 p = "packages/modules/adb/daemon/usb.cpp"
 if os.path.exists(p):
     s = open(p).read()
+    old_inc_ev = "#include <sys/eventfd.h>\n"
+    new_inc_ev = "#include <sys/eventfd.h>\n#include <sys/syscall.h>\n"
+    assert old_inc_ev in s, "sys/eventfd.h include not found in usb.cpp"
+    if "#include <sys/syscall.h>" not in s:
+        s = s.replace(old_inc_ev, new_inc_ev, 1)
+
     old_aio_init = "        aio_context_ = ScopedAioContext::Create(kUsbReadQueueDepth + kUsbWriteQueueDepth);"
     new_aio_init = "        // Linux 3.10 f_fs.c lacks aio_read/aio_write; StartWorker uses synchronous read/write threads."
     assert old_aio_init in s or new_aio_init in s, "aio_context_ init not found in usb.cpp"
@@ -666,12 +672,13 @@ if os.path.exists(p):
         "    void StartWorker() {\n"
         "        CHECK(!worker_started_);\n"
         "        worker_started_ = true;\n"
+        "        (void)next_read_id_;\n"
         "        read_thread_ = std::thread([this]() {\n"
         '            adb_thread_setname("UsbFfs-sync-read");\n'
         '            LOG(INFO) << "UsbFfs-sync-read thread spawned";\n'
         "            Block buf(kUsbReadSize);\n"
         "            while (!stopped_) {\n"
-        "                ssize_t rc = ::read(read_fd_.get(), buf.data(), buf.size());\n"
+        "                ssize_t rc = syscall(SYS_read, read_fd_.get(), buf.data(), buf.size());\n"
         "                if (rc < 0) {\n"
         "                    if (errno == EINTR && !stopped_) continue;\n"
         "                    if (!stopped_) {\n"
@@ -727,21 +734,21 @@ if os.path.exists(p):
         "                if (rc <= 0) break;\n"
         "                while (!stopped_) {\n"
         "                    std::shared_ptr<Block> payload;\n"
-        "                    size_t off = 0, len = 0;\n"
+        "                    const char* ptr = nullptr;\n"
+        "                    size_t len = 0;\n"
         "                    {\n"
         "                        std::lock_guard<std::mutex> lock(write_mutex_);\n"
         "                        if (write_requests_.empty()) break;\n"
         "                        auto& front = write_requests_.front();\n"
-        "                        payload = front.payload.block;\n"
-        "                        off = front.payload.begin_offset_;\n"
-        "                        len = front.payload.size();\n"
+        "                        payload = front.payload;\n"
+        "                        ptr = reinterpret_cast<const char*>(front.control.aio_buf);\n"
+        "                        len = static_cast<size_t>(front.control.aio_nbytes);\n"
         "                        write_requests_.pop_front();\n"
         "                    }\n"
         "                    size_t written = 0;\n"
         "                    while (written < len && !stopped_) {\n"
-        "                        ssize_t w = ::write(write_fd_.get(), payload->data() + off + written, len - written);\n"
+        "                        ssize_t w = adb_write(write_fd_.get(), ptr + written, len - written);\n"
         "                        if (w < 0) {\n"
-        "                            if (errno == EINTR && !stopped_) continue;\n"
         "                            if (!stopped_) {\n"
         '                                HandleError(StringPrintf("sync write failed: %s", strerror(errno)));\n'
         "                            }\n"
