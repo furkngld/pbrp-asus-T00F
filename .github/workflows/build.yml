@@ -148,7 +148,7 @@ jobs:
       - name: Build recovery-optimized XZ kernel on Actions
         run: |
           set -euxo pipefail
-          KCACHE="$CCACHE_DIR/t00f-rec-o2-xz-selinux-v9"
+          KCACHE="$CCACHE_DIR/t00f-rec-o2-xz-selinux-v10"
           if [ -f "$KCACHE" ]; then
             echo "Restoring cached recovery O2 XZ (SELinux) bzImage:"
             ls -lh "$KCACHE"
@@ -163,6 +163,19 @@ jobs:
           KSRC="$KREPO/kernel/asus/T00F"
           # ASUS BSP mmc/core.c references sd_power defined in bcmdhd; define it locally when bcmdhd is disabled
           sed -i 's/^extern int sd_power;/int sd_power = 1;/' "$KSRC/drivers/mmc/core/core.c"
+          # Fix 3.10.107 SquashFS metadata NULL-dereference in bh_is_optional()/actor_getblks() (unsigned PAGE_SIZE division of negative offset)
+          python3 - <<'PY'
+          p = "/opt/t00f-ksrc/kernel/asus/T00F/fs/squashfs/block.c"
+          s = open(p).read()
+          old_div = "start_idx = (idx * msblk->devblksize - req->offset) / PAGE_SIZE;\n\tend_idx = ((idx + 1) * msblk->devblksize - req->offset + 1) / PAGE_SIZE;"
+          new_div = "start_idx = (idx * (long)msblk->devblksize - req->offset) / (long)PAGE_SIZE;\n\tend_idx = ((idx + 1) * (long)msblk->devblksize - req->offset + 1) / (long)PAGE_SIZE;"
+          assert old_div in s, "bh_is_optional division not found"
+          s = s.replace(old_div, new_div, 1)
+          old_opt = "if (!req->compressed && bh_is_optional(req, i))"
+          new_opt = "if (req->data_processing == SQUASHFS_COPY && bh_is_optional(req, i))"
+          assert old_opt in s, "actor_getblks optional check not found"
+          open(p, "w").write(s.replace(old_opt, new_opt, 1))
+          PY
           TC="$BUILD_ROOT/prebuilts/gcc/linux-x86/x86/x86_64-linux-android-4.9/bin/x86_64-linux-android-"
           mkdir -p "$KOUT"
           make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" CC="${TC}gcc-4.9.x" lineage_T00F_defconfig
@@ -171,7 +184,7 @@ jobs:
             -d CC_OPTIMIZE_FOR_SIZE \
             -e KERNEL_XZ -d KERNEL_GZIP \
             -e AUDIT -e INET -e SECURITY_SELINUX -e DEFAULT_SECURITY_SELINUX \
-            -e RD_XZ -e SQUASHFS_XZ -e USB_G_ANDROID \
+            -e RD_XZ -e SQUASHFS_XZ -e SQUASHFS_LZ4 -e USB_G_ANDROID \
             -e SOUND -e SND -e SND_PCM -e SND_RAWMIDI \
             -d SND_SOC -d SND_USB -d SND_PCI -d SND_DRIVERS -d SND_ISA -d SND_SPI -d SND_SUPPORT_OLD_API -d SND_VERBOSE_PROCFS \
             -d MODULES -d EXT2_FS -d EXT3_FS \
@@ -200,6 +213,7 @@ jobs:
           grep -q '^CONFIG_KERNEL_XZ=y$' "$KOUT/.config"
           grep -q '^CONFIG_RD_XZ=y$' "$KOUT/.config"
           grep -q '^CONFIG_SQUASHFS_XZ=y$' "$KOUT/.config"
+          grep -q '^CONFIG_SQUASHFS_LZ4=y$' "$KOUT/.config"
           grep -q '^CONFIG_USB_G_ANDROID=y$' "$KOUT/.config"
           grep -q '^CONFIG_DRM=y$' "$KOUT/.config"
           make -C "$KSRC" O="$KOUT" ARCH=x86 HOSTCFLAGS="-O2 -fcommon" CROSS_COMPILE="$TC" CC="${TC}gcc-4.9.x" -j"$(nproc)" bzImage
