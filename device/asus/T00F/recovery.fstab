@@ -1,6 +1,6 @@
 # Android fstab / TWRP fstab for Asus Zenfone 5 (T00F)
 # <mount_point>  <fstype>  <device>                                                   <flags>
-/system          ext4      /dev/block/pci/pci0000:00/0000:00:01.0/by-name/system      flags=display="System";backup=1
+/system          squashfs  /dev/block/pci/pci0000:00/0000:00:01.0/by-name/system      flags=display="System";backup=1
 /cache           auto      /dev/block/by-name/cache                                   flags=display="Cache";backup=1;wipeingui
 /data            auto      /dev/block/by-name/data                                    flags=display="Data";encryptable=/factory/userdata_footer
 /config          ext4      /dev/block/by-name/config                                  flags=display="Config"

@@ -169,12 +169,16 @@ jobs:
           s = open(p).read()
           old_div = "start_idx = (idx * msblk->devblksize - req->offset) / PAGE_SIZE;\n\tend_idx = ((idx + 1) * msblk->devblksize - req->offset + 1) / PAGE_SIZE;"
           new_div = "start_idx = (idx * (long)msblk->devblksize - req->offset) / (long)PAGE_SIZE;\n\tend_idx = ((idx + 1) * (long)msblk->devblksize - req->offset + 1) / (long)PAGE_SIZE;"
-          assert old_div in s, "bh_is_optional division not found"
-          s = s.replace(old_div, new_div, 1)
+          # LOS18 kernel may already carry the fix; stay idempotent either way.
+          if old_div in s:
+            s = s.replace(old_div, new_div, 1)
+          assert new_div in s, "bh_is_optional division fix missing"
           old_opt = "if (!req->compressed && bh_is_optional(req, i))"
           new_opt = "if (req->data_processing == SQUASHFS_COPY && bh_is_optional(req, i))"
-          assert old_opt in s, "actor_getblks optional check not found"
-          open(p, "w").write(s.replace(old_opt, new_opt, 1))
+          if old_opt in s:
+            s = s.replace(old_opt, new_opt, 1)
+          assert new_opt in s, "actor_getblks optional fix missing"
+          open(p, "w").write(s)
           PY
           TC="$BUILD_ROOT/prebuilts/gcc/linux-x86/x86/x86_64-linux-android-4.9/bin/x86_64-linux-android-"
           mkdir -p "$KOUT"
