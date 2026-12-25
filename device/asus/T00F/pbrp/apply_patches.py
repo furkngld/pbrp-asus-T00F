@@ -687,8 +687,9 @@ if os.path.exists(p):
         "                    break;\n"
         "                }\n"
         "                if (rc == 0) {\n"
-        '                    HandleError("sync read EOF");\n'
-        "                    break;\n"
+        "                    // FunctionFS returns 0 for USB Zero-Length Packets (ZLP) after\n"
+        "                    // maxpacket-aligned transfers (e.g. 1 MiB WRTE payloads), not EOF.\n"
+        "                    continue;\n"
         "                }\n"
         "                connection_started_ = true;\n"
         "                IoReadBlock blk;\n"
